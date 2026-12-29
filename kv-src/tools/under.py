@@ -58,7 +58,7 @@ class Under:
         for c, b in enumerate(find_objects(lab)):
             b = tuple(slice(max(0, q.start + w.start - 9), min(R, q.stop + w.start + 9)) for q, w in zip(b, o)); hh = s.h[b] == i + 2; me = np.zeros_like(hh); L, _ = label(hh); a = np.bincount(L.ravel()); a[0] = 0; me = L == a.argmax()
             if me.sum() < 12: continue
-            cov = s.cover[b]; core = binary_erosion(me, np.ones((3, 3)), 5); core &= binary_erosion(cov, np.ones((3, 3)), 6); un = binary_dilation(me, np.ones((3, 3)), 2) & cov & ~core; g = E['A'][b][..., 1]; ok = cov & ~un
+            cov = s.cover[b]; core = binary_erosion(me, np.ones((3, 3)), 5); core &= binary_erosion(cov, np.ones((3, 3)), 3); un = binary_dilation(me, np.ones((3, 3)), 2) & cov & ~core; g = E['A'][b][..., 1]; ok = cov & ~un
             if core.sum() > 20 and not alt: ok &= core | (g > .6 * np.median(g[core]))
             f = Fill(un, ok, sub=True)
             pad = binary_dilation(me, np.ones((3, 3)), 5) & ~cov; iy, ix = distance_transform_edt(~(cov & (me | un)), return_distances=False, return_indices=True)
@@ -115,7 +115,7 @@ class Under:
                     for c in range(3):
                         u = np.clip(np.round(q[..., c]), 0, 255).astype(np.uint8); md = medianBlur(np.pad(u, 10, mode='edge'), 21)[10:-10, 10:-10].astype(np.float32); d = np.abs(q[..., c] - md); lim = 3.2 if c == 1 else 5.
                         if (box3((np.abs(q[..., c] - medianBlur(np.ascontiguousarray(q[..., c]), 5)) > 5).astype(np.float32), (21, 21)) > .3).mean() > .3: continue  # рейки и вязка
-                        bad |= (d > lim) & core; bad |= rim_ & (np.abs(e[..., c] - md) > 14)
+                        bad |= (d > lim) & core; bad |= rim_ & (np.abs(e[..., c] - q[..., c]) > 14)
                     bad = dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; bad &= zone
                     if not bad.any() or bad.sum() > .7 * zone.sum(): continue
                     v = np.ascontiguousarray(e); f = Fill(bad, P & ~bad & ~far[b][w], sub=True); f(v); e[bad] = v[bad]; done[b][w] |= bad
