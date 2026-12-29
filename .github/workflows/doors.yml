@@ -1,0 +1,45 @@
+name: light-doors
+on: { push: { branches: [bake-338], paths: ['doors/**'] } }
+permissions: { contents: write }
+concurrency: { group: light-doors, cancel-in-progress: true }
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy: { fail-fast: false, matrix: { set: [A, I, S, B, L, C], seed: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
+          pip install -q bpy==4.2.0 "numpy<2" --extra-index-url https://download.blender.org/pypi/
+          python tools/bake_doors.py ${{ matrix.set }} $(cat doors/quality.txt) ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'raw-${{ matrix.set }}-${{ matrix.seed }}', path: out, compression-level: 1, retention-days: 1 }
+  finish:
+    needs: bake
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { include: [{ set: A, raw: 'raw-[AIS]-*' }, { set: B, raw: 'raw-B-*' }, { set: L, raw: 'raw-L-*' }, { set: C, raw: 'raw-C-*' }] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: '${{ matrix.raw }}', path: raw, merge-multiple: true }
+      - run: |
+          pip install -q "numpy<2" scipy pillow
+          mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          python tools/finish_doors.py ${{ matrix.set }} raw && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'lm-${{ matrix.set }}', path: out, retention-days: 1 }
+  collect:
+    needs: finish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'lm-*', path: got, merge-multiple: true }
+      - run: |
+          mkdir -p doorlight && cp got/* doorlight/ && git config user.name bake && git config user.email bake@localhost
+          git add doorlight && git commit -qm "Свет для второго положения дверей" && git pull -q --rebase && git push -q
