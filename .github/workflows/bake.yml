@@ -5,7 +5,7 @@ jobs:
   bake:
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    strategy: { fail-fast: false, matrix: { set: [A, B, L, C], seed: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { set: [A, I, S, B, L, C], seed: [1, 2, 3, 4] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,13 +19,13 @@ jobs:
   finish:
     needs: bake
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { set: [A, B, L, C] } }
+    strategy: { fail-fast: false, matrix: { include: [{ set: A, raw: 'raw-[AIS]-*' }, { set: B, raw: 'raw-B-*' }, { set: L, raw: 'raw-L-*' }, { set: C, raw: 'raw-C-*' }] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
       - uses: actions/download-artifact@v4
-        with: { pattern: 'raw-${{ matrix.set }}-*', path: raw, merge-multiple: true }
+        with: { pattern: '${{ matrix.raw }}', path: raw, merge-multiple: true }
       - run: |
           pip install -q "numpy<2" scipy pillow
           mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1

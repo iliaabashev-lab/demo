@@ -40,9 +40,24 @@ def clean(rgb, good, mask):
     for i, (y, x) in pos.items():
         s = ob[i]; own = lab[s] == i + 1; h, w = own.shape; k = own & good[s]
         out[s][k] = d[y:y + h, x:x + w][k]
-    return fill(out, good)
+    return settle(out, good, mask)
 # «чёрные» тексели под примыкающими деталями не должны просачиваться наружу
-def okmask(rgb, mask): lum = rgb.sum(-1); hid = mask & (lum <= np.percentile(lum[mask], 50) * .004); return mask & ~binary_dilation(hid, np.ones((3, 3)))
+# Кусок, тёмный целиком (комната за закрытой дверью), остаётся тёмным: чужой свет в него не переносится.
+def okmask(rgb, mask):
+    lum = rgb.sum(-1); hid = mask & (lum <= np.percentile(lum[mask], 50) * .004); good = mask & ~binary_dilation(hid, np.ones((3, 3)))
+    lab, n = label(mask, np.ones((3, 3))); tot = np.bincount(lab.ravel(), minlength=n + 1); ok = np.bincount(lab[good], minlength=n + 1); dark = ok < np.maximum(1, tot * .02); dark[0] = False; log('кусков без света', int(dark.sum())); return good | (dark[lab] & mask)
+# закрытые тексели берут значение у ближайшего соседа из своего же куска, поля вокруг кусков — у ближайшего края
+def settle(x, good, mask):
+    lab, n = label(mask, np.ones((3, 3))); out = x.copy(); bad = mask & ~good
+    for i in np.unique(lab[bad]):
+        s = OBJ(lab)[i - 1]; own = lab[s] == i; g = own & good[s]
+        if not g.any(): continue
+        iy, ix = distance_transform_edt(~g, return_distances=False, return_indices=True); b = own & ~g; out[s][b] = x[s][iy[b], ix[b]]
+    return fill(out, mask)
+_ob = {}
+def OBJ(lab):
+    if 'o' not in _ob: _ob['o'] = find_objects(lab)
+    return _ob['o']
 # логарифмическая кодировка: одинаковая относительная точность в тени и на свету
 def save(name, rgb, mask, grey=False):
     R = rgb.shape[0]; med = float(np.median(rgb[mask])); eps = max(med * .25, 1e-6) if not grey else .02; mx = float(np.percentile(rgb[mask].max(-1), 99.97)); K = math.log(1 + mx / eps)
@@ -55,5 +70,5 @@ def save(name, rgb, mask, grey=False):
 if __name__ == '__main__':
     if SET == 'A':
         sky, mask = mean('A'); good = okmask(sky, mask); ind, _ = mean('I'); save('A', clean(sky, good, mask) + clean(ind, good, mask), mask)
-        d, _ = mean('S'); save('S', fill(d / np.array([1, .80, .58], np.float32), good), mask, True)
+        d, _ = mean('S'); save('S', settle(d / np.array([1, .80, .58], np.float32), good, mask), mask, True)
     else: rgb, mask = mean(SET); good = okmask(rgb, mask); save(SET, clean(rgb, good, mask), mask)

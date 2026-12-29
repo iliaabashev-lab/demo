@@ -1,4 +1,4 @@
-# Расчёт света в Cycles, сырые проходы без шумоподавления. Запуск: python tools/bake.py <A|B|L|C> <разрешение> <сэмплы> <номер>
+# Расчёт света в Cycles, сырые проходы без шумоподавления. Запуск: python tools/bake.py <A|I|S|B|L|C> <разрешение> <сэмплы> <номер>
 # Несколько номеров считаются параллельно, tools/finish.py усредняет их, убирает шум и кодирует.
 import sys, json, gzip, math, os, subprocess, time
 import numpy as np, bpy
@@ -25,7 +25,9 @@ def load(name):
     c = me.attributes.new('alb', 'FLOAT_COLOR', 'POINT'); c.data.foreach_set('color', ALB[a['m']].ravel()); me.materials.append(m); me.update(calc_edges=True); me.validate(clean_customdata=False)
     nn = a['n'].astype(np.float32); nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-6); me.normals_split_custom_set(nn)
     ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); log(name, n // 3); return ob
-main, cast, ceil = load('main'), load('cast'), (None if SET == 'C' else load('ceil'))
+main, shell, cast, ceil = load('main'), load('shell'), load('cast'), (None if SET == 'C' else load('ceil'))
+# свет для макета: наружные стены там спрятаны, поэтому тень они не дают
+if SET == 'C': shell.visible_shadow = shell.visible_diffuse = shell.visible_glossy = False
 # свет
 def light(kind, pos, mat, p, **k):
     l = bpy.data.lights.new('l', kind); l.energy = p
@@ -40,7 +42,7 @@ def world(top, hor, low, s):
     n.links.new(tc.outputs['Generated'], sp.inputs[0]); n.links.new(sp.outputs[1], mr.inputs[0]); n.links.new(mr.outputs[0], r.inputs[0]); n.links.new(r.outputs[0], bg.inputs[0]); bg.inputs[1].default_value = s
     e = r.color_ramp.elements; e[0].position = .47; e[0].color = (*low, 1); e[1].position = 1; e[1].color = (*top, 1); q = e.new(.505); q.color = (*hor, 1)
 WARM = {'led': (1, .70, .42), 'halo': (1, .80, .60), 'tv': (1, .62, .36)}
-if SET == 'A':
+if SET in 'AIS':
     world((.42, .62, 1), (.95, .97, 1), (.30, .28, .25), 5.0)
     light('SUN', Vector((0, 5, 0)), basis(Vector((.80, -.47, .27))), 34, color=(1, .80, .58), angle=math.radians(1.1))
     for y, z, w, h in [(1.58, 1.69, 1.48, 1.68), (1.80, 4.73, 2.30, 1.75)]:
@@ -58,7 +60,7 @@ b = sc.render.bake; b.use_pass_color = False; b.margin = 0; b.use_clear = False;
 os.makedirs('out', exist_ok=True)
 def run(passes, spp):
     cy.samples = spp; img.pixels.foreach_set(np.zeros(RES * RES * 4, np.float32)); img.update()
-    for ob in [main, ceil]:
+    for ob in [main, shell, ceil]:
         if not ob: continue
         bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
         bpy.ops.object.bake(type='DIFFUSE', pass_filter=passes, margin=0, use_clear=False); log('готово', ob.name, passes)
@@ -66,8 +68,9 @@ def run(passes, spp):
     return np.nan_to_num(a[..., :3].copy()), a[..., 3] > .5
 def raw(name, passes, spp):
     a, m = run(passes, spp); np.save(f'out/{name}_{SEED}.npy', a.astype(np.float16)); np.save(f'out/{name}_mask.npy', m)
-if SET == 'A':
+if SET in 'AIS':  # A — небо, I — отражённое солнце, S — прямое солнце
     sun = next(o for o in bpy.data.objects if o.type == 'LIGHT' and o.data.type == 'SUN'); bgs = sc.world.node_tree.nodes['Background'].inputs[1]
-    sun.hide_render = True; raw('A', {'DIRECT', 'INDIRECT'}, SPP)
-    sun.hide_render = False; bgs.default_value = 0; raw('I', {'INDIRECT'}, SPP); raw('S', {'DIRECT'}, SPP)
+    if SET == 'A': sun.hide_render = True
+    else: bgs.default_value = 0
+    raw(SET, {'A': {'DIRECT', 'INDIRECT'}, 'I': {'INDIRECT'}, 'S': {'DIRECT'}}[SET], SPP)
 else: raw(SET, {'DIRECT', 'INDIRECT'}, SPP)
