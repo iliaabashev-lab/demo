@@ -40,39 +40,39 @@ def spread(v, t, G, fill=0):  # плитки 8×8 на общий лист и о
     return B, lambda q: np.stack([q[ty[i] * 8:ty[i] * 8 + 8, tx[i] * 8:tx[i] * 8 + 8] for i in range(len(t))])
 def holes(W, t, G):  # одиночная дырка в «чья тень» давала точку на стене: берём хозяев соседа
     B, back = spread(W, t, G, 255); e = (B[..., 0] == 255) & (B[..., 1] == 255); z = e & (uniform_filter((~e).astype(np.float32), 3) > .6); iy, ix = distance_transform_edt(e, return_distances=False, return_indices=True); B[z] = B[iy[z], ix[z]]; return back(B)
-def pairs(W, t, G):  # общая поправка нужна только там, где сошлись тени двух вещей: одну вещь целиком описывает её собственная разница
-    q = np.sort(W.reshape(-1, 3), 1); m = q != 255; two = ((m & np.concatenate([np.ones((len(q), 1), bool), q[:, 1:] != q[:, :-1]], 1)).sum(1) > 1).reshape(-1, 8, 8); B, back = spread(two.astype(np.float32), t, G)
-    return np.kron(back(np.where(B > 0, np.clip((gaussian_filter(B, 4) - .5) * 2.2, 0, 1), 0)), np.ones((1, 2, 2), np.float32))[..., None], two
-# Облако записало трёх ближайших хозяев клетки, но поправка нужна, когда убраны те, чья тень тут есть: посторонняя бра или штора рядом не должна её отключать
-def refine(W, t, G, st, ids):
-    B, back = spread(W, t, G, 255); sig = np.zeros(B.shape, np.float32); ix = {k: i for i, k in enumerate(ids)}
-    for q_ in ALL[st]:
-        p = f'{src}/{q_}@{a_}.npz'
-        if not os.path.exists(p): continue
-        q = load(p); mp = np.full(256, 254, np.uint8); n = len(q['t'])
-        for i, k in enumerate(q['ids']): mp[i] = ix.get(str(k), 254)
-        m = np.zeros((n, 8, 8), np.float32)
-        for c in 'ASBLC':
-            if 'D' + c in q: m = np.maximum(m, np.abs(q['D' + c]).max(-1).reshape(n, 8, 2, 8, 2).max((2, 4)) / 4)
-        M, _ = spread(m, q['t'], G); O, _ = spread(q['W'], q['t'], G, 255); w = O[..., 2] / 255.; o0, o1 = mp[O[..., 0]], mp[O[..., 1]]
-        for j in range(3): sig[..., j] = np.maximum(sig[..., j], np.maximum(M * w * (o0 == B[..., j]), M * (1 - w) * (o1 == B[..., j])))
-    has = B != 255; keep = has & (sig > 2) & (sig >= .5 * np.sort(sig, -1)[..., 1:2])
-    for j in range(3): keep[..., j] |= has[..., j] & (keep.sum(-1) < 2)
-    B[~keep] = 255; return back(B)
+# Чья тень складывается в клетке: две вещи, которые заметнее всего видны из этой точки поверхности. Сама поверхность, её основа и всё, что стоит на других вещах, не считаются.
+# Облачный список «три ближайшие вещи» не годился: на ковре в нём были сам ковёр и подушки, и поправка ложилась кусками
+GEO = {}
+def cells(a, N, geo=os.environ.get('GEO', 'build_t22')):
+    if a in GEO: return GEO[a]
+    g = json.load(open(f'{geo}/apt.json', encoding='utf8')); b = open(f'{geo}/apt.bin', 'rb').read(); pos = np.full((N, N, 3), np.nan, np.float32); nrm = np.zeros((N, N, 3), np.float32); rec = np.full((N, N), -1, np.int32)
+    for m in g['meshes']:
+        if m['lm'] != a: continue
+        n = m['vc']; P = np.frombuffer(b, np.uint16, n * 4, m['p']).reshape(-1, 4); L = np.frombuffer(b, np.uint16, n * 2, m['l']).reshape(-1, 2) / 65535 * N; X = np.frombuffer(b, np.uint32 if m['w'] == 4 else np.uint16, m['ic'], m['i']).reshape(-1, 3).astype(np.int64)
+        w = (P[:, :3] * (8.4 / 65535) - .5).astype(np.float32)[X]; q = L[X]; pc = P[X[:, 0], 3].astype(np.int32) - 1; fn = np.cross(w[:, 1] - w[:, 0], w[:, 2] - w[:, 0]); fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
+        lo = np.floor(q.min(1) - .5).astype(np.int64); hi = np.ceil(q.max(1) - .5).astype(np.int64); sz = hi - lo + 1; ct = sz[:, 0] * sz[:, 1]; cs = np.cumsum(ct); s0 = 0
+        while s0 < len(ct):
+            e0 = max(s0 + 1, int(np.searchsorted(cs, (cs[s0 - 1] if s0 else 0) + 3000000))); c = ct[s0:e0]; t = np.repeat(np.arange(s0, e0), c); k = np.arange(len(t)) - np.repeat(np.concatenate([[0], np.cumsum(c)[:-1]]), c); s0 = e0
+            x = lo[t, 0] + k % sz[t, 0]; y = lo[t, 1] + k // sz[t, 0]; o, u, v = q[t, 0], q[t, 1] - q[t, 0], q[t, 2] - q[t, 0]; D = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]; D = np.where(np.abs(D) < 1e-9, 1e9, D); px, py = x + .5 - o[:, 0], y + .5 - o[:, 1]
+            B = (px * v[:, 1] - py * v[:, 0]) / D; C = (u[:, 0] * py - u[:, 1] * px) / D; z = (B >= -.6) & (C >= -.6) & (B + C <= 1.6) & (x >= 0) & (y >= 0) & (x < N) & (y < N); t, x, y, B, C = t[z], x[z], y[z], np.clip(B[z], 0, 1)[:, None], np.clip(C[z], 0, 1)[:, None]
+            pos[y, x] = w[t, 0] * (1 - B - C) + w[t, 1] * B + w[t, 2] * C; nrm[y, x] = fn[t]; rec[y, x] = pc[t]
+    no = rec < 0; iy, ix = distance_transform_edt(no, return_distances=False, return_indices=True); GEO[a] = pos[iy, ix], nrm[iy, ix], rec[iy, ix], [p.get('it') for p in g['pcs']]; return GEO[a]
+def refine(W, t, G, st, ids, a):  # два хозяина каждой клетки и насколько они рядом
+    N = G * 8; pos, nrm, rec, its = cells(a, N); ty, tx = np.divmod(t.astype(np.int64), G); yy = (ty[:, None, None] * 8 + np.arange(8)[None, :, None] + np.zeros((1, 1, 8), int)).ravel(); xx = (tx[:, None, None] * 8 + np.arange(8)[None, None, :] + np.zeros((1, 8, 1), int)).ravel()
+    P, Nn, r = pos[yy, xx], nrm[yy, xx], rec[yy, xx]; s1, s2 = np.zeros(len(P), np.float32), np.zeros(len(P), np.float32); o1, o2 = np.full(len(P), 255, np.uint8), np.full(len(P), 255, np.uint8)
+    def chain(k):
+        c = set()
+        while k in I: c.add(k); k = I[k].get('par')
+        return c
+    ch = [chain(k) for k in its]
+    for j, k in enumerate(ids):
+        if k not in I or 'b' not in I[k] or not (st[0] == 'i' or root(k, st)): continue
+        b = np.array(I[k]['b'], np.float32); q = np.clip(P, b[:3], b[3:]) - P; d2 = (q * q).sum(1); c = np.clip(P, b[:3] * .75 + b[3:] * .25, b[:3] * .25 + b[3:] * .75) - P; cs = (c * Nn).sum(1) / np.sqrt((c * c).sum(1) + 1e-6); e = b[3:] - b[:3]
+        s = np.sqrt(max(1e-4, float(e[0] * e[1] + e[1] * e[2] + e[0] * e[2]) / 3)) / (d2 + .02) * np.clip(np.abs(cs) * .8 + .2, 0, 1) * (cs > -.35); own = np.array([k in c_ for c_ in ch]); s[own[r]] = 0
+        up = s > s1; s2 = np.where(up, s1, np.maximum(s2, s)); o2 = np.where(up, o1, np.where(s >= s2, j, o2)).astype(np.uint8); o1 = np.where(up, j, o1).astype(np.uint8); s1 = np.maximum(s1, s)
+    # на втором атласе и у мелочей вещи меньше и ближе друг к другу
+    k = ss((s2 - .5) / 1.0); no = s2 < .5; o2[no] = 255; o1[no] = 255; return np.stack([o1, o2, np.full_like(o1, 255)], -1).reshape(-1, 8, 8, 3), k.reshape(-1, 8, 8).astype(np.float32)
 MID = {}
-# Сумма отдельных разниц местами не сходится с замером «убрано всё»: под кроватью тумба света не меняла, а без кровати её тень там есть.
-# Такое место получает пару хозяев от ближайшей клетки, где сошлись тени тех же вещей, и поправка действует, когда убраны обе
-def owners(W, t, G, mag, st):
-    _, two = pairs(W, t, G); B, back = spread(W, t, G, 255); tw, _ = spread(two, t, G); M, _ = spread(mag, t, G); has, _ = spread(np.ones(two.shape, bool), t, G); M = cv2.GaussianBlur(M, (0, 0), 1.2); first = np.where(tw, 255, B.min(-1)); need = has & ~tw & (first != 255) & (M > 1.5); full = tw.copy(); far = 0
-    for a in np.unique(first[need]):
-        z = need & (first == a); c = tw & (B == a).any(-1)
-        if not c.any(): far += int((z & (M > 4)).sum()); continue
-        y, x = np.nonzero(z); y0, y1, x0, x1 = max(0, y.min() - 72), y.max() + 73, max(0, x.min() - 72), x.max() + 73; q = c[y0:y1, x0:x1]
-        if not q.any(): far += int((z & (M > 4)).sum()); continue
-        d, (iy, ix) = distance_transform_edt(~q, return_indices=True); g = z[y0:y1, x0:x1] & (d < 72); v = B[y0:y1, x0:x1]; v[g] = v[iy[g], ix[g]]; full[y0:y1, x0:x1] |= g; far += int((z & (M > 4))[y0:y1, x0:x1][~g[:]].sum())
-    # край участка уходит в ноль снаружи, а не внутри
-    d, (iy, ix) = distance_transform_edt(~full, return_indices=True); g = ~full & (d < 9) & has; B[g] = B[iy[g], ix[g]]; wide = full | g; B[~wide] = 255; p = np.clip(1 - (d - 1) / 7, 0, 1).astype(np.float32); p = cv2.GaussianBlur(np.where(wide, p, 0).astype(np.float32), (0, 0), 1.5); p[full] = np.maximum(p[full], .98); p[~wide] = 0
-    log(st, 'клеток с парой', int(tw.sum()), 'добавлено', int((full & ~tw).sum()), 'без пары', far); return back(B), np.kron(back(p), np.ones((1, 2, 2), np.float32))[..., None]
 def sheet(x, cols, rows, name):
     n, s = len(x), x.shape[1]; o = np.full((rows * cols, s, s, x.shape[-1]), 255 if name.endswith('_W') else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, s, s, -1).transpose(0, 2, 1, 3, 4).reshape(rows * s, cols * s, -1)
     p = f'{lm}/{name}.webp'; Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o).save(p, lossless=True, quality=70, method=4); return os.path.getsize(p)
@@ -117,7 +117,7 @@ for f in files:
     if st[0] in 'bs': W = holes(W, t, G)
     if st in ALL:  # в пустой квартире: чего не хватает сумме отдельных разниц
         S = total(z, R, st); base = {tt: i for i, tt in enumerate(t.tolist())}; al = sorted(tt for tt in set(base) | set(S) if tt in base); keep = []; 
-        W = refine(W, t, G, st, [str(k) for k in z['ids']])
+        W, KP = refine(W, t, G, st, [str(k) for k in z['ids']], a)
         if st == 'n' and SMALL: ow = np.array([str(k) in SMALL for k in z['ids']] + [True] * (256 - len(z['ids']))); W = np.where(ow[W].all(-1)[..., None], np.uint8(255), W)  # где сошлись только мелочи, отвечает m9
         if st == 'n':  # где уже поправил замер «убраны мелочи», общий замер добавляет только остаток
             for tt in al:
@@ -126,7 +126,7 @@ for f in files:
         for n_, tt in enumerate(al):
             for c in K:
                 r = D[c][base[tt]] - S.get(tt, {}).get(c, 0); q = gaussian_filter(np.abs(r).max(-1), 2., mode='nearest'); RS[c][n_] = r * ss((q - 1.5) / 2.5)[..., None]; mag[n_] = np.maximum(mag[n_], np.abs(RS[c][n_]).max(-1))
-        W2, PW = owners(W[ix], np.array(al), G, mag.reshape(len(al), 8, 2, 8, 2).max((2, 4)), st); W = W.copy(); W[ix] = W2
+        KP = np.where((W[..., :2] != 255).all(-1), KP, 0); B_, back = spread(KP, t, G); PW = np.kron(back(cv2.GaussianBlur(B_, (0, 0), 1.2) * (B_ > 0)), np.ones((1, 2, 2), np.float32))[ix][..., None]; log(st, a, 'клеток с парой', int((KP > 0).sum()), 'сильных', int((KP > .9).sum()), 'поправка больше 6:', int((mag > 6).sum()), 'из них без пары:', int(((mag > 6) & (PW[..., 0] < .3)).sum()))
         for n_, tt in enumerate(al):
             r = {c: RS[c][n_] * PW[n_] for c in K}; m = max(np.abs(v).max() for v in r.values())
             if m >= 1.5:

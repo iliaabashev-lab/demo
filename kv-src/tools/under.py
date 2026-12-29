@@ -4,7 +4,7 @@
 import sys, json, os, time, numpy as np
 from PIL import Image
 from scipy.ndimage import label, find_objects, binary_dilation, binary_erosion, distance_transform_edt
-from cv2 import medianBlur, dilate, blur as box3, GaussianBlur as blur, resize, INTER_LINEAR, connectedComponentsWithStats
+from cv2 import medianBlur, dilate, blur as box3, GaussianBlur as blur, resize, INTER_LINEAR, connectedComponentsWithStats, morphologyEx, MORPH_OPEN, MORPH_CLOSE
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import splu
 Image.MAX_IMAGE_PIXELS = None; R = 4096; KEYS = 'ABLCS'
@@ -29,6 +29,8 @@ def masks(lm):
     H = h > 1; return h, ids, cover, H, binary_dilation(H, np.ones((3, 3)), 2) & cover
 rd = lambda p, k: (lambda a: a[..., 1:2] if k == 'S' else a)(np.asarray(Image.open(p).convert('RGB')))
 I = json.load(open('bake/items.json'))['items']; FIX = {'ward': ('L', 1), 'tvs': ('L', 0), 'bar': ('L', 2), 'key': ('L', 2)}  # то же в frac.py; экран телевизора светит вперёд, стене за ним поправка не нужна
+K9 = lambda n: np.ones((n, n), np.uint8)
+cv2_open = lambda v, n: morphologyEx(v, MORPH_OPEN, K9(n)); cv2_close = lambda v, n: morphologyEx(v, MORPH_CLOSE, K9(n))
 class Under:
     def __init__(s, lm):
         s.h, s.ids, s.cover, s.H, _ = masks(lm); s.old = {k: rd(f'{lm}/old_{k}.png', k) for k in KEYS}; s.new = {k: rd(f'{lm}/new_{k}.png', k) for k in KEYS}; s.box = {}
@@ -88,6 +90,7 @@ class Under:
             for c in range(3): f = np.ascontiguousarray(E[k][..., c]); f = medianBlur(medianBlur(f, 5), 5); E[k][..., c][zz] = f[zz]
             del f
         cz = s.calm(E, me); z0 |= cz
+        if 'S' in E: z0 |= s.sun(E['S'], me)
         for x in lost: s.dark(E, x)
         pad = s.margin(E); z, t, ty, tx = s.grow(z, E, pad | z0); near = binary_dilation(s.H, np.ones((3, 3)), 6) | z0 | pad; hit = np.nonzero(near.reshape(G, T, G, T).any((1, 3)).ravel()[t])[0]; out = dict(z); out['W'] = z['W'].copy()
         for k in E:
@@ -117,13 +120,23 @@ class Under:
                     if not bad.any() or bad.sum() > .7 * zone.sum(): continue
                     v = np.ascontiguousarray(e); f = Fill(bad, P & ~bad & ~far[b][w], sub=True); f(v); e[bad] = v[bad]; done[b][w] |= bad
         return done
+    # Солнце по краю снятой вещи: штрихи и контур уже 9 текселей. Крупные пятна света и тени рам не меняются
+    def sun(s, e, me):
+        m = me.astype(np.uint8); ring = (dilate(m, np.ones((27, 27), np.uint8)) > 0) & s.cover & ~(s.H & ~me); ys, xs = np.nonzero(ring)
+        if not len(ys): return ring
+        iy, ix = s.nb_(); v = e[..., 0].copy(); o = ~s.cover; y, x = np.nonzero(dilate(m, np.ones((53, 53), np.uint8)) * o > 0); v[y, x] = v[iy[y, x], ix[y, x]]; u = np.clip(np.round(v), 0, 255).astype(np.uint8); md = medianBlur(medianBlur(u, 17), 9).astype(np.float32)
+        # тонкое: тоньше 9 текселей и светлое, и тёмное; прямой край большого пятна медиана не сдвигает
+        op = cv2_open(v, 9); cl = cv2_close(v, 9); bad = ring & (((v - op > 10) & (v - md > 10)) | ((cl - v > 10) & (md - v > 10))); bad = (dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & ring
+        e[..., 0][bad] = md[bad]; print('  солнце: точек', int(bad.sum()), flush=True); return bad
+    def nb_(s):
+        if not hasattr(s, 'nb'): iy, ix = distance_transform_edt(~s.cover, return_distances=False, return_indices=True); s.nb = iy.astype(np.int16), ix.astype(np.int16)
+        return s.nb
     # Запас вокруг кусков развёртки: у мелких карт он подмешивается к краю, поэтому берёт новый свет ближайшей точки куска. Без этого по кромкам оставалась тёмная нитка
     def margin(s, E):
         chg = np.zeros((R, R), np.uint8)
         for k in E: chg |= (np.abs(E[k] - s.new[k]).max(-1) > 1.5).astype(np.uint8)
         chg[~s.cover] = 0; pad = (dilate(chg, np.ones((13, 13), np.uint8)) > 0) & ~s.cover
-        if not hasattr(s, 'nb'): iy, ix = distance_transform_edt(~s.cover, return_distances=False, return_indices=True); s.nb = iy.astype(np.int16), ix.astype(np.int16)
-        y, x = np.nonzero(pad); iy, ix = s.nb[0][y, x], s.nb[1][y, x]
+        n0, n1 = s.nb_(); y, x = np.nonzero(pad); iy, ix = n0[y, x], n1[y, x]
         for k in E: E[k][y, x] = E[k][iy, ix]
         return pad
     def grow(s, z, E, zone):  # плитки, которых в поправке не было, а свет в них теперь меняется
