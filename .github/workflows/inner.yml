@@ -1,0 +1,38 @@
+name: light-inner
+on: { push: { branches: [bake-338], paths: ['inner/**'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: light-inner, cancel-in-progress: true }
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { set: [A, I, S, B, L], seed: [1, 2] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
+          pip install -q bpy==4.2.0 "numpy<2" --extra-index-url https://download.blender.org/pypi/
+          python tools/bake_state.py i9 ${{ matrix.set }} $(cat bake/spp.txt) ${{ matrix.seed }} && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'raw-i9-${{ matrix.set }}-${{ matrix.seed }}', path: out, compression-level: 1, retention-days: 2 }
+  patch:
+    needs: bake
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'raw-i9-*', path: raw, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'raw-open-*', path: raw, merge-multiple: true, run-id: 52528520066, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'lm-*', path: lm, merge-multiple: true, run-id: 52528520066, github-token: '${{ github.token }}' }
+      - run: |
+          pip install -q "numpy<2" scipy pillow
+          mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          python tools/finish_state.py i9 raw && ls -la out
+          git config user.name bake && git config user.email bake@localhost && git checkout -q --orphan fresh && git rm -rq --cached . && mkdir -p light && cp out/*.npz light/
+          git add -f light && git commit -qm "Свет пустых шкафов" && git push -qf origin fresh:bake-338-inner

@@ -26,9 +26,10 @@ class States:
             for k in sorted(L, key=lambda k: (-s.vol(k), k)):
                 d = [min([gap(I[k]['b'], I[q]['b']) for q in g], default=9.) for g in G]; G[int(np.argmax(d))].append(k)
             for j, g in enumerate(G): s.cls[name + str(j)] = sorted(g)
+        s.cls['i9'] = sorted(s.cls['i0'] + s.cls['i1'] + s.cls['i2'])  # из шкафов вынуто всё сразу
         s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1', 'bed~1', 'basin~1', 'sink~1'], 'vc': ['table~2', 'bar~1', 'wash~1', 'sconce0~1', 'sconce1~1', 'throw_bed~1'] + sorted(k for k in s.alts if re.match(r'pil\d+~1$', k))}
         assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts ^ (set(sum(s.new.values(), [])) | s.rug1)
-        s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
+        s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'i9', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
     def vol(s, k): b = s.I[k]['b']; return (b[3] - b[0]) * (b[4] - b[1] + .05) * (b[5] - b[2])
     def desc(s, k): return {k}.union(*[s.desc(q) for q in s.kids.get(k, [])])
     def old(s, k): return {s.I[k]['alt']} | set(s.I[k].get('drop', []))
