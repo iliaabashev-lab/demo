@@ -63,10 +63,14 @@ def patch(st):
             if me is None or mb is None: continue
             m = me & mb
             if not m.any(): continue
-            F._ob.clear(); dk = J[SET].get('dark'); E, _ = cook(e, m, dk); F._ob.clear(); Bz, _ = cook(b, m, dk); iy, ix = distance_transform_edt(~m, return_distances=False, return_indices=True); g = np.arange(R * R); near = iy.astype(np.int64).ravel() * R + ix.ravel()
+            F._ob.clear(); dk = J[SET].get('dark'); k0 = 'A' if 'A' in e else SET; ge, _ = okmask(e[k0][0], m, dk); gb, _ = okmask(b[k0][0], m, dk); F._ob.clear(); E, _ = cook(e, m, dk); F._ob.clear(); Bz, _ = cook(b, m, dk); iy, ix = distance_transform_edt(~m, return_distances=False, return_indices=True); g = np.arange(R * R); near = iy.astype(np.int64).ravel() * R + ix.ravel()
             use = m.ravel() | (~full & (np.maximum(abs(near // R - g // R), abs(near % R - g % R)) <= 4)); f = use.reshape(R, R, 1)
             for k in E:
-                d = (code(k, E[k]) - code(k, Bz[k])).astype(np.float32); d = np.where(f, d, 0)
+                cE, cB = code(k, E[k]).astype(np.float32), code(k, Bz[k]).astype(np.float32); d = cE - cB
+                if a == 1 and ref == 'base':  # за прижатой к стене вещью в основной карте не свет, а заливка от соседей: там разница берётся прямо до готовой карты
+                    im = Image.open(f'lm/{k}_{R}.webp'); lm = np.asarray(im.convert('L') if k == 'S' else im.convert('RGB')).astype(np.float32).reshape(R, R, -1); up = ss((cE.max(-1) if k == 'S' else cE[..., 1]) / 14 - (np.minimum(cB, lm)[..., 0 if k == 'S' else 1] + 10) / 14); z = np.maximum(up, binary_dilation(m & ~gb, np.ones((3, 3)), 2)) * ge
+                    z = np.clip(gaussian_filter(np.maximum(z, 0).astype(np.float32), 1.) * 1.35, 0, 1)[..., None] * (ge[..., None]); d = d + (cB - lm) * z; q = z[..., 0] > .9; log(st, k, 'за вещами', int(q.sum()), 'правка', float(np.abs((cB - lm)[q]).mean()) if q.any() else 0, 'осталось', float(np.abs((lm + d - cE)[q]).mean()) if q.any() else 0)
+                d = np.where(f, d, 0)
                 amp = np.abs(d).max(-1) if k == 'S' else np.maximum(np.abs(d[..., 1]), .4 * np.maximum(np.abs(d[..., 0]), np.abs(d[..., 2]))); w = gaussian_filter(f[..., 0].astype(np.float32), 2.5); amp = gaussian_filter(amp, 2.5) / np.maximum(w, 1e-3); lo, hi = (1.0, 2.6) if st == 'n' else (.5, 1.7); D[k] = d * ss((amp - lo) / (hi - lo))[..., None]
                 if k == 'S': D[k] = np.where(np.abs(d) < 3, 0, D[k])
             m0 = m if m0 is None else m0 | m; log(st, a, SET, 'код', {k: float(np.abs(D[k]).max()) for k in E})

@@ -1,0 +1,33 @@
+name: light-repatch
+on: { push: { branches: [bake-338], paths: ['repatch/**'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: light-repatch, cancel-in-progress: true }
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { include: [{ what: b0, raw: '{raw-base-*-[12],raw-b0-*}' }, { what: b1, raw: '{raw-base-*-[12],raw-b1-*}' }, { what: b2, raw: '{raw-base-*-[12],raw-b2-*}' }, { what: va, raw: '{raw-base-*-[12],raw-va-*}' }, { what: vb, raw: '{raw-base-*-[12],raw-vb-*}' }, { what: vc, raw: '{raw-base-*-[12],raw-vc-*}' }, { what: n, raw: '{raw-base-*-[12],raw-n-*}' }, { what: s0, raw: '{raw-base-*-[12],raw-s0-*}' }, { what: s1, raw: '{raw-base-*-[12],raw-s1-*}' }, { what: s2, raw: '{raw-base-*-[12],raw-s2-*}' }] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: '${{ matrix.raw }}', path: raw, merge-multiple: true, run-id: 52528520066, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'lm-*', path: lm, merge-multiple: true, run-id: 52528520066, github-token: '${{ github.token }}' }
+      - run: |
+          pip install -q "numpy<2" scipy pillow
+          mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          python tools/finish_state.py ${{ matrix.what }} raw && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'pt-${{ matrix.what }}', path: out, retention-days: 2 }
+  collect:
+    needs: patch
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'pt-*', path: got, merge-multiple: true }
+      - run: |
+          git config user.name bake && git config user.email bake@localhost && git checkout -q --orphan fresh && git rm -rq --cached . && mkdir light && cp got/*.npz light/ && ls -la light
+          git add -f light && git commit -qm "Заплатки света" && git push -qf origin fresh:bake-338-patch
