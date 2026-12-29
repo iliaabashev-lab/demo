@@ -1,0 +1,30 @@
+name: light-bake
+on: { push: { branches: [bake-338], paths: ['bake/**'] } }
+permissions: { contents: write }
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy: { fail-fast: false, matrix: { set: [A, B, L, C] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
+          pip install -q bpy==4.2.0 "numpy<2" scipy pillow --extra-index-url https://download.blender.org/pypi/
+          mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          python tools/bake.py ${{ matrix.set }} $(cat bake/quality.txt)
+      - uses: actions/upload-artifact@v4
+        with: { name: 'lm-${{ matrix.set }}', path: out }
+  collect:
+    needs: bake
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: got, merge-multiple: true }
+      - run: |
+          mkdir -p lightmaps && cp got/* lightmaps/ && git config user.name bake && git config user.email bake@localhost
+          git add lightmaps && git commit -qm "Карты света" && git pull -q --rebase && git push -q
