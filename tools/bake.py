@@ -54,7 +54,7 @@ elif SET == 'C':
     light('AREA', Vector((-3.0, 8.5, 9.5)), basis(Vector((6.6, -8.5, -6.4))), 2600, shape='DISK', size=2.6, color=(1, .93, .84))
 else:
     for l in J['lights']:
-        if l['set'] != SET: continue
+        if l['set'] != SET or l.get('open'): continue
         p, q = Vector(l['pos']), Vector(l['to']); dr = q - p
         if l['t'] == 'spot': light('SPOT', p, basis(dr), l['p'], spot_size=math.radians(l['size']), spot_blend=.75, shadow_soft_size=.022, color=(1, .80, .60))
         else: light('AREA', p, basis(dr, dr.cross(Vector((0, 0, 1))).normalized() if l['c'] == 'halo' and l['w'] < .2 else None), l['p'], shape='RECTANGLE', size=l['w'], size_y=l['h'], color=WARM[l['c']])

@@ -6,7 +6,7 @@ jobs:
   bake:
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    strategy: { fail-fast: false, matrix: { set: [A, I, S, B, L, C], seed: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { run: ['base:A:1', 'base:A:2', 'base:A:3', 'base:A:4', 'base:I:1', 'base:I:2', 'base:I:3', 'base:I:4', 'base:S:1', 'base:S:2', 'base:S:3', 'base:S:4', 'base:B:1', 'base:B:2', 'base:B:3', 'base:B:4', 'base:L:1', 'base:L:2', 'base:L:3', 'base:L:4', 'base:C:1', 'base:C:2', 'base:C:3', 'base:C:4', 'open:AISBL:1', 'i0+i1+i2:AISBL:1', 'xa+xb+xc:AISBLC:1', 'lamp:B:1', 'lamp:L:1', 'b0:AIS:1', 'b0:BLC:1', 'b1:AIS:1', 'b1:BLC:1', 'b2:AIS:1', 'b2:BLC:1', 'va:AIS:1', 'va:BLC:1', 'vb:AIS:1', 'vb:BLC:1', 'vc:AIS:1', 'vc:BLC:1', 'n:AIS:1', 'n:BLC:1', 's0:AIS:1', 's0:BLC:1', 's1:AIS:1', 's1:BLC:1', 's2:AIS:1', 's2:BLC:1', 'open:AISBL:2', 'i0+i1+i2:AISBL:2', 'xa+xb+xc:AISBLC:2', 'lamp:B:2', 'lamp:L:2', 'b0:AIS:2', 'b0:BLC:2', 'b1:AIS:2', 'b1:BLC:2', 'b2:AIS:2', 'b2:BLC:2', 'va:AIS:2', 'va:BLC:2', 'vb:AIS:2', 'vb:BLC:2', 'vc:AIS:2', 'vc:BLC:2', 'n:AIS:2', 'n:BLC:2', 's0:AIS:2', 's0:BLC:2', 's1:AIS:2', 's1:BLC:2', 's2:AIS:2', 's2:BLC:2'] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -14,13 +14,15 @@ jobs:
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
           pip install -q bpy==4.2.0 "numpy<2" --extra-index-url https://download.blender.org/pypi/
-          python tools/bake.py ${{ matrix.set }} $(cat bake/quality.txt) ${{ matrix.seed }}
+          IFS=: read ST SETS SEED <<< "${{ matrix.run }}"; echo "NAME=raw-$(echo $ST | tr + -)-$SETS-$SEED" >> $GITHUB_ENV
+          for st in ${ST//+/ }; do for s in $(echo $SETS | grep -o .); do python tools/bake_state.py $st $s $(cat bake/spp.txt) $SEED; done; done
       - uses: actions/upload-artifact@v4
-        with: { name: 'raw-${{ matrix.set }}-${{ matrix.seed }}', path: out, compression-level: 1, retention-days: 1 }
-  finish:
+        with: { name: '${{ env.NAME }}', path: out, compression-level: 1, retention-days: 2 }
+  maps:
     needs: bake
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { include: [{ set: A, raw: 'raw-[AIS]-*' }, { set: B, raw: 'raw-B-*' }, { set: L, raw: 'raw-L-*' }, { set: C, raw: 'raw-C-*' }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ what: 'base:A', raw: '{raw-base-[AIS]-*,raw-open-*}' }, { what: 'base:B', raw: '{raw-base-B-*,raw-open-*}' }, { what: 'base:L', raw: '{raw-base-L-*,raw-open-*}' }, { what: 'base:C', raw: 'raw-base-C-*' }, { what: 'lamp:B', raw: 'raw-lamp-B-*' }, { what: 'lamp:L', raw: 'raw-lamp-L-*' }] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,17 +32,40 @@ jobs:
       - run: |
           pip install -q "numpy<2" scipy pillow
           mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
-          python tools/finish.py ${{ matrix.set }} raw
-          npm i --no-save --silent sharp@0.33.5 && node tools/enc.mjs && ls -la out
+          W="${{ matrix.what }}"; python tools/finish_state.py $W raw && echo "NAME=lm-${W/:/-}" >> $GITHUB_ENV
+          npm i --no-save --silent sharp@0.33.5 && node tools/enc.mjs out && ls -la out
       - uses: actions/upload-artifact@v4
-        with: { name: 'lm-${{ matrix.set }}', path: out, retention-days: 1 }
+        with: { name: '${{ env.NAME }}', path: out, retention-days: 2 }
+  patch:
+    needs: maps
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { include: [{ what: two, raw: '{raw-base-*,raw-open-*,raw-v?-*}' }, { what: b0, raw: '{raw-base-*-[12],raw-b0-*}' }, { what: b1, raw: '{raw-base-*-[12],raw-b1-*}' }, { what: b2, raw: '{raw-base-*-[12],raw-b2-*}' }, { what: va, raw: '{raw-base-*-[12],raw-va-*}' }, { what: vb, raw: '{raw-base-*-[12],raw-vb-*}' }, { what: vc, raw: '{raw-base-*-[12],raw-vc-*}' }, { what: n, raw: '{raw-base-*-[12],raw-n-*}' }, { what: s0, raw: '{raw-base-*-[12],raw-s0-*}' }, { what: s1, raw: '{raw-base-*-[12],raw-s1-*}' }, { what: s2, raw: '{raw-base-*-[12],raw-s2-*}' }, { what: i0, raw: '{raw-open-*,raw-i0-*}' }, { what: i1, raw: '{raw-open-*,raw-i0-*}' }, { what: i2, raw: '{raw-open-*,raw-i0-*}' }, { what: xa, raw: '{raw-xa-*,raw-va-*}' }, { what: xb, raw: '{raw-xa-*,raw-vb-*}' }, { what: xc, raw: '{raw-xa-*,raw-vc-*}' }] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: '${{ matrix.raw }}', path: raw, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'lm-*', path: lm, merge-multiple: true }
+      - run: |
+          pip install -q "numpy<2" scipy pillow
+          mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          python tools/finish_state.py ${{ matrix.what }} raw
+          npm i --no-save --silent sharp@0.33.5 && node tools/enc.mjs out && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'pt-${{ matrix.what }}', path: out, retention-days: 2 }
   collect:
-    needs: finish
+    needs: patch
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: 'lm-*', path: got, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'pt-*', path: got, merge-multiple: true }
       - run: |
-          mkdir -p lightmaps && cp got/* lightmaps/ && git config user.name bake && git config user.email bake@localhost
-          git add lightmaps && git commit -qm "Карты света" && git pull -q --rebase && git push -q
+          git config user.name bake && git config user.email bake@localhost && git checkout -q --orphan fresh && git rm -rq --cached . && mkdir light && cp got/* light/ && ls -la light
+          git add -f light && git commit -qm "Карты света" && git push -qf origin fresh:bake-338-out

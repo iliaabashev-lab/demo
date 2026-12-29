@@ -2,6 +2,7 @@
 # Несколько номеров считаются параллельно, tools/finish.py усредняет их, убирает шум и кодирует.
 import sys, json, gzip, math, os, subprocess, time
 import numpy as np, bpy
+sys.path.insert(0, 'tools'); from states import rugmat
 from mathutils import Vector, Matrix
 SET, RES, SPP, SEED = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 J = json.load(open('doors/scene.json')); t0 = time.time()
@@ -13,7 +14,7 @@ cy.max_bounces = 8; cy.diffuse_bounces = 8; cy.sample_clamp_indirect = 6; cy.sam
 DT = np.dtype([('p', '<f4', 3), ('uv', '<u2', 2), ('n', 'i1', 3), ('m', 'u1')])
 m = bpy.data.materials.new('d'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
 o = nt.nodes.new('ShaderNodeOutputMaterial'); d = nt.nodes.new('ShaderNodeBsdfDiffuse'); at = nt.nodes.new('ShaderNodeAttribute'); at.attribute_name = 'alb'
-nt.links.new(at.outputs['Color'], d.inputs['Color']); nt.links.new(d.outputs[0], o.inputs[0])
+nt.links.new(rugmat(nt, at.outputs['Color'], J['rugs']), d.inputs['Color']); nt.links.new(d.outputs[0], o.inputs[0])
 img = bpy.data.images.new('lm', RES, RES, alpha=True, float_buffer=True); img.colorspace_settings.name = 'Non-Color'; img.generated_color = (0, 0, 0, 0)
 ti = nt.nodes.new('ShaderNodeTexImage'); ti.image = img; nt.nodes.active = ti
 ALB = np.array([a + [1.0] for a in J['alb']], np.float32); ALB[:, :3] = np.minimum(ALB[:, :3], .82)
@@ -25,7 +26,7 @@ def load(name):
     c = me.attributes.new('alb', 'FLOAT_COLOR', 'POINT'); c.data.foreach_set('color', ALB[a['m']].ravel()); me.materials.append(m); me.update(calc_edges=True); me.validate(clean_customdata=False)
     nn = a['n'].astype(np.float32); nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-6); me.normals_split_custom_set(nn)
     ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); log(name, n // 3); return ob
-tgt, main, shell, cast, ceil = load('tgt'), load('main'), load('shell'), load('cast'), (None if SET == 'C' else load('ceil'))
+tgt, main, shell, cast, ceil, rtgt = load('tgt'), load('main'), load('shell'), load('cast'), (None if SET == 'C' else load('ceil')), load('rtgt'); rtgt.visible_shadow = rtgt.visible_diffuse = rtgt.visible_glossy = False
 # наружные грани стен закрывают полости: без них полоса пола под отделкой видит небо
 if SET != 'C': load('outer')
 # свет для макета: наружные стены там спрятаны, поэтому тень они не дают
@@ -54,7 +55,7 @@ elif SET == 'C':
     light('AREA', Vector((-3.0, 8.5, 9.5)), basis(Vector((6.6, -8.5, -6.4))), 2600, shape='DISK', size=2.6, color=(1, .93, .84))
 else:
     for l in J['lights']:
-        if l['set'] != SET: continue
+        if l['set'] != SET or l.get('open'): continue
         p, q = Vector(l['pos']), Vector(l['to']); dr = q - p
         if l['t'] == 'spot': light('SPOT', p, basis(dr), l['p'], spot_size=math.radians(l['size']), spot_blend=.75, shadow_soft_size=.022, color=(1, .80, .60))
         else: light('AREA', p, basis(dr, dr.cross(Vector((0, 0, 1))).normalized() if l['c'] == 'halo' and l['w'] < .2 else None), l['p'], shape='RECTANGLE', size=l['w'], size_y=l['h'], color=WARM[l['c']])
@@ -62,7 +63,7 @@ b = sc.render.bake; b.use_pass_color = False; b.margin = 0; b.use_clear = False;
 os.makedirs('out', exist_ok=True)
 def run(passes, spp):
     cy.samples = spp; img.pixels.foreach_set(np.zeros(RES * RES * 4, np.float32)); img.update()
-    for ob in [tgt]:
+    for ob in [tgt, rtgt]:
         if not ob: continue
         bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
         bpy.ops.object.bake(type='DIFFUSE', pass_filter=passes, margin=0, use_clear=False); log('готово', ob.name, passes)
