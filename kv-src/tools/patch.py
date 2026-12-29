@@ -43,6 +43,22 @@ def holes(W, t, G):  # одиночная дырка в «чья тень» да
 def pairs(W, t, G):  # общая поправка нужна только там, где сошлись тени двух вещей: одну вещь целиком описывает её собственная разница
     q = np.sort(W.reshape(-1, 3), 1); m = q != 255; two = ((m & np.concatenate([np.ones((len(q), 1), bool), q[:, 1:] != q[:, :-1]], 1)).sum(1) > 1).reshape(-1, 8, 8); B, back = spread(two.astype(np.float32), t, G)
     return np.kron(back(np.where(B > 0, np.clip((gaussian_filter(B, 4) - .5) * 2.2, 0, 1), 0)), np.ones((1, 2, 2), np.float32))[..., None], two
+# Облако записало трёх ближайших хозяев клетки, но поправка нужна, когда убраны те, чья тень тут есть: посторонняя бра или штора рядом не должна её отключать
+def refine(W, t, G, st, ids):
+    B, back = spread(W, t, G, 255); sig = np.zeros(B.shape, np.float32); ix = {k: i for i, k in enumerate(ids)}
+    for q_ in ALL[st]:
+        p = f'{src}/{q_}@{a_}.npz'
+        if not os.path.exists(p): continue
+        q = load(p); mp = np.full(256, 254, np.uint8); n = len(q['t'])
+        for i, k in enumerate(q['ids']): mp[i] = ix.get(str(k), 254)
+        m = np.zeros((n, 8, 8), np.float32)
+        for c in 'ASBLC':
+            if 'D' + c in q: m = np.maximum(m, np.abs(q['D' + c]).max(-1).reshape(n, 8, 2, 8, 2).max((2, 4)) / 4)
+        M, _ = spread(m, q['t'], G); O, _ = spread(q['W'], q['t'], G, 255); w = O[..., 2] / 255.; o0, o1 = mp[O[..., 0]], mp[O[..., 1]]
+        for j in range(3): sig[..., j] = np.maximum(sig[..., j], np.maximum(M * w * (o0 == B[..., j]), M * (1 - w) * (o1 == B[..., j])))
+    has = B != 255; keep = has & (sig > 2) & (sig >= .5 * np.sort(sig, -1)[..., 1:2])
+    for j in range(3): keep[..., j] |= has[..., j] & (keep.sum(-1) < 2)
+    B[~keep] = 255; return back(B)
 MID = {}
 # Сумма отдельных разниц местами не сходится с замером «убрано всё»: под кроватью тумба света не меняла, а без кровати её тень там есть.
 # Такое место получает пару хозяев от ближайшей клетки, где сошлись тени тех же вещей, и поправка действует, когда убраны обе
@@ -101,6 +117,7 @@ for f in files:
     if st[0] in 'bs': W = holes(W, t, G)
     if st in ALL:  # в пустой квартире: чего не хватает сумме отдельных разниц
         S = total(z, R, st); base = {tt: i for i, tt in enumerate(t.tolist())}; al = sorted(tt for tt in set(base) | set(S) if tt in base); keep = []; 
+        W = refine(W, t, G, st, [str(k) for k in z['ids']])
         if st == 'n' and SMALL: ow = np.array([str(k) in SMALL for k in z['ids']] + [True] * (256 - len(z['ids']))); W = np.where(ow[W].all(-1)[..., None], np.uint8(255), W)  # где сошлись только мелочи, отвечает m9
         if st == 'n':  # где уже поправил замер «убраны мелочи», общий замер добавляет только остаток
             for tt in al:
