@@ -43,6 +43,20 @@ def holes(W, t, G):  # одиночная дырка в «чья тень» да
 def pairs(W, t, G):  # общая поправка нужна только там, где сошлись тени двух вещей: одну вещь целиком описывает её собственная разница
     q = np.sort(W.reshape(-1, 3), 1); m = q != 255; two = ((m & np.concatenate([np.ones((len(q), 1), bool), q[:, 1:] != q[:, :-1]], 1)).sum(1) > 1).reshape(-1, 8, 8); B, back = spread(two.astype(np.float32), t, G)
     return np.kron(back(np.where(B > 0, np.clip((gaussian_filter(B, 4) - .5) * 2.2, 0, 1), 0)), np.ones((1, 2, 2), np.float32))[..., None], two
+MID = {}
+# Сумма отдельных разниц местами не сходится с замером «убрано всё»: под кроватью тумба света не меняла, а без кровати её тень там есть.
+# Такое место получает пару хозяев от ближайшей клетки, где сошлись тени тех же вещей, и поправка действует, когда убраны обе
+def owners(W, t, G, mag, st):
+    _, two = pairs(W, t, G); B, back = spread(W, t, G, 255); tw, _ = spread(two, t, G); M, _ = spread(mag, t, G); has, _ = spread(np.ones(two.shape, bool), t, G); M = cv2.GaussianBlur(M, (0, 0), 1.2); first = np.where(tw, 255, B.min(-1)); need = has & ~tw & (first != 255) & (M > 1.5); full = tw.copy(); far = 0
+    for a in np.unique(first[need]):
+        z = need & (first == a); c = tw & (B == a).any(-1)
+        if not c.any(): far += int((z & (M > 4)).sum()); continue
+        y, x = np.nonzero(z); y0, y1, x0, x1 = max(0, y.min() - 72), y.max() + 73, max(0, x.min() - 72), x.max() + 73; q = c[y0:y1, x0:x1]
+        if not q.any(): far += int((z & (M > 4)).sum()); continue
+        d, (iy, ix) = distance_transform_edt(~q, return_indices=True); g = z[y0:y1, x0:x1] & (d < 72); v = B[y0:y1, x0:x1]; v[g] = v[iy[g], ix[g]]; full[y0:y1, x0:x1] |= g; far += int((z & (M > 4))[y0:y1, x0:x1][~g[:]].sum())
+    # край участка уходит в ноль снаружи, а не внутри
+    d, (iy, ix) = distance_transform_edt(~full, return_indices=True); g = ~full & (d < 9) & has; B[g] = B[iy[g], ix[g]]; wide = full | g; B[~wide] = 255; p = np.clip(1 - (d - 1) / 7, 0, 1).astype(np.float32); p = cv2.GaussianBlur(np.where(wide, p, 0).astype(np.float32), (0, 0), 1.5); p[full] = np.maximum(p[full], .98); p[~wide] = 0
+    log(st, 'клеток с парой', int(tw.sum()), 'добавлено', int((full & ~tw).sum()), 'без пары', far); return back(B), np.kron(back(p), np.ones((1, 2, 2), np.float32))[..., None]
 def sheet(x, cols, rows, name):
     n, s = len(x), x.shape[1]; o = np.full((rows * cols, s, s, x.shape[-1]), 255 if name.endswith('_W') else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, s, s, -1).transpose(0, 2, 1, 3, 4).reshape(rows * s, cols * s, -1)
     p = f'{lm}/{name}.webp'; Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o).save(p, lossless=True, quality=70, method=4); return os.path.getsize(p)
@@ -88,14 +102,21 @@ for f in files:
     if st in ALL:  # в пустой квартире: чего не хватает сумме отдельных разниц
         S = total(z, R, st); base = {tt: i for i, tt in enumerate(t.tolist())}; al = sorted(tt for tt in set(base) | set(S) if tt in base); keep = []; 
         if st == 'n' and SMALL: ow = np.array([str(k) in SMALL for k in z['ids']] + [True] * (256 - len(z['ids']))); W = np.where(ow[W].all(-1)[..., None], np.uint8(255), W)  # где сошлись только мелочи, отвечает m9
-        PW, two = pairs(W, t, G); W = np.where(two[..., None], W, np.uint8(255)); N = {c: [] for c in K}
-        for tt in al:
-            i = base[tt]; r = {c: D[c][i] - S.get(tt, {}).get(c, 0) for c in K}; m = 0
+        if st == 'n':  # где уже поправил замер «убраны мелочи», общий замер добавляет только остаток
+            for tt in al:
+                if (a, tt) in MID: S.setdefault(tt, {}); S[tt] = {c: S[tt].get(c, 0) + MID[a, tt].get(c, 0) for c in set(S[tt]) | set(MID[a, tt])}
+        N = {c: [] for c in K}; RS = {c: np.zeros((len(al), T, T, D[c].shape[-1]), np.float32) for c in K}; ix = np.array([base[tt] for tt in al]); mag = np.zeros((len(al), T, T), np.float32)
+        for n_, tt in enumerate(al):
             for c in K:
-                q = np.abs(r[c]).max(-1); q = gaussian_filter(q, 2., mode='nearest'); r[c] = r[c] * ss((q - 1.5) / 2.5)[..., None] * PW[i]; m = max(m, np.abs(r[c]).max())
+                r = D[c][base[tt]] - S.get(tt, {}).get(c, 0); q = gaussian_filter(np.abs(r).max(-1), 2., mode='nearest'); RS[c][n_] = r * ss((q - 1.5) / 2.5)[..., None]; mag[n_] = np.maximum(mag[n_], np.abs(RS[c][n_]).max(-1))
+        W2, PW = owners(W[ix], np.array(al), G, mag.reshape(len(al), 8, 2, 8, 2).max((2, 4)), st); W = W.copy(); W[ix] = W2
+        for n_, tt in enumerate(al):
+            r = {c: RS[c][n_] * PW[n_] for c in K}; m = max(np.abs(v).max() for v in r.values())
             if m >= 1.5:
-                keep.append(i)
+                keep.append(base[tt])
                 for c in K: N[c].append(r[c])
+                if st == 'm9': MID[a, tt] = r
+        del RS
         t = t[keep]; W = W[keep]; D = {c: np.array(v, np.float32).reshape(-1, T, T, 1 if c == 'S' else 3) for c, v in N.items()}
     if not len(t): log(st, a, 'пусто'); continue
     if a == 1 and 'S' in D: ov = np.stack([over[(q // G) * T:(q // G) * T + T, (q % G) * T:(q % G) * T + T] for q in t.tolist()])[..., None]; D['S'] = np.where(D['S'] > 0, np.maximum(D['S'] - ov, 0), D['S'])
