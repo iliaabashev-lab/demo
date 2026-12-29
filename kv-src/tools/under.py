@@ -87,6 +87,7 @@ class Under:
             f = np.ascontiguousarray(E[k][..., 1]); zz &= box3((np.abs(f - medianBlur(f, 5)) > 5).astype(np.float32), (21, 21)) < .24  # частые рейки и ткань — это сама вещь, их не трогаем
             for c in range(3): f = np.ascontiguousarray(E[k][..., c]); f = medianBlur(medianBlur(f, 5), 5); E[k][..., c][zz] = f[zz]
             del f
+        cz = s.calm(E, me); z0 |= cz
         for x in lost: s.dark(E, x)
         near = binary_dilation(s.H, np.ones((3, 3)), 6) | z0; hit = np.nonzero(near.reshape(G, T, G, T).any((1, 3)).ravel()[t])[0]; out = dict(z); out['W'] = z['W'].copy()
         for k in E:
@@ -96,6 +97,26 @@ class Under:
         out['W'] = s.specks(out['W'], t, len(ids))
         zone = binary_dilation(me, np.ones((3, 3)), 8); out['M'] = np.stack([zone[y * T:y * T + T, x * T:x * T + T] for y, x in zip(ty, tx)]).astype(np.uint8); del E
         return s.under(out, me) if (s.H & ~me).any() else out
+    # Под снятой вещью и рядом свет ровный. Полоса по её бывшему краю, швы заливки и чёрная кромка шириной до 9 текселей — ошибка: такие места заново заполняются от соседних.
+    # Сравнение идёт с медианой 21×21 внутри того же куска развёртки, поэтому ровные перепады и границы теней остаются
+    def calm(s, E, me):
+        done = np.zeros((R, R), bool); big = dilate(me.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0; big &= s.cover; lab, n = label(big, np.ones((3, 3))); K = [k for k in E if k != 'S']; far = s.H & ~me
+        for i, b in enumerate(find_objects(lab)):
+            b = tuple(slice(max(0, q.start - 14), min(R, q.stop + 14)) for q in b); z = lab[b] == i + 1; cov = s.cover[b]; isl, m_ = label(cov); m = me[b] & z; cnt = np.bincount(isl[m], minlength=m_ + 1); cnt[0] = 0
+            for j in np.nonzero(cnt >= 12)[0]:
+                P = isl == j; ys, xs = np.nonzero(P); w = (slice(max(0, ys.min() - 11), ys.max() + 12), slice(max(0, xs.min() - 11), xs.max() + 12)); P = P[w]; core = binary_erosion(P, np.ones((3, 3)), 3)
+                if core.sum() < 60: continue
+                zone = P & z[w] & ~far[b][w]; iy, ix = distance_transform_edt(~core, return_distances=False, return_indices=True); rim_ = P & ~core
+                for k in K:
+                    e = E[k][b][w]; q = e[iy, ix]; bad = np.zeros_like(P)
+                    for c in range(3):
+                        u = np.clip(np.round(q[..., c]), 0, 255).astype(np.uint8); md = medianBlur(np.pad(u, 10, mode='edge'), 21)[10:-10, 10:-10].astype(np.float32); d = np.abs(q[..., c] - md); lim = 3.2 if c == 1 else 5.
+                        if (box3((np.abs(q[..., c] - medianBlur(np.ascontiguousarray(q[..., c]), 5)) > 5).astype(np.float32), (21, 21)) > .3).mean() > .3: continue  # рейки и вязка
+                        bad |= (d > lim) & core; bad |= rim_ & (np.abs(e[..., c] - md) > 14)
+                    bad = dilate(bad.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; bad &= zone
+                    if not bad.any() or bad.sum() > .7 * zone.sum(): continue
+                    v = np.ascontiguousarray(e); f = Fill(bad, P & ~bad & ~far[b][w], sub=True); f(v); e[bad] = v[bad]; done[b][w] |= bad
+        return done
     # Клетка, которую шум расчёта приписал чужой вещи, после «убрать» оставалась тёмной точкой: берём хозяев у соседей
     def specks(s, W, t, n):
         if n >= 60: return W

@@ -1,0 +1,17 @@
+name: kv-probe
+on: { push: { branches: [kv-build], paths: ['kv-src/tools/probe.txt'] } }
+permissions: { contents: write }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "kv-src\n.github", fetch-depth: 1 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: |
+          pip install -q numpy scipy pillow opencv-python-headless
+          cd kv-src && sh tools/probe.sh ../kv-339 "$(sed -n 1p tools/probe.txt)" "$(sed -n 2p tools/probe.txt)"
+          git config user.name kv && git config user.email kv@localhost && mkdir -p /tmp/o && cp dist/tmp/sp_*.png dist/tmp/audit.txt /tmp/o/
+          cd .. && git checkout -q --orphan probe && git rm -rqf --cached . && mkdir -p out && cp /tmp/o/* out/ && git add --sparse -f out && git commit -qm "Проба" && git push -qf origin probe:kv-probe-${{ github.run_number }}
