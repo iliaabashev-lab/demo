@@ -69,7 +69,24 @@ def fill(x, k): idx = distance_transform_edt(~k, return_distances=False, return_
 def pfm(p, x): open(p, 'wb').write(f'PF\n{x.shape[1]} {x.shape[0]}\n-1.0\n'.encode() + x[::-1].astype('<f4').tobytes())
 def rpfm(p):
     with open(p, 'rb') as f: f.readline(); w, h = map(int, f.readline().split()); f.readline(); return np.frombuffer(f.read(), '<f4').reshape(h, w, 3)[::-1]
+from scipy.ndimage import label, binary_dilation
+LAB = None
+# среднее по окрестности внутри одного куска развёртки: соседние куски атласа не смешиваются
+def local(x, good):
+    global LAB
+    if LAB is None: LAB = label(MASK, np.ones((3, 3)))[0].astype(np.int32)
+    w = good.astype(np.float32); num = np.where(good[..., None], x, 0).astype(np.float32); K5 = [(-2, .0625), (-1, .25), (0, .375), (1, .25), (2, .0625)]
+    for st in (1, 2, 4, 8):
+        for ax in (0, 1):
+            a = np.zeros_like(num); b = np.zeros_like(w)
+            for d, k in K5:
+                if d: q = (np.roll(LAB, d * st, ax) == LAB) * np.float32(k); a += np.roll(num, d * st, ax) * q[..., None]; b += np.roll(w, d * st, ax) * q
+                else: a += num * k; b += w * k
+            num, w = a, b
+    ok = w > 1e-4; return fill(num / np.maximum(w, 1e-4)[..., None], ok & MASK)
 def clean(rgb, good):
+    m = local(rgb, good); floor = float(np.median(rgb[good])) * .02; m = np.maximum(m, floor); r = clean0(np.minimum(rgb / m, 12), good); return fill(r * m, good)
+def clean0(rgb, good):
     pfm('in.pfm', fill(rgb, good)); subprocess.run(['oidn/bin/oidnDenoise', '-f', 'RTLightmap', '--hdr', 'in.pfm', '-o', 'dn.pfm'], check=True); log('шум убран'); return fill(np.maximum(rpfm('dn.pfm'), 0), good)
 # логарифмическая кодировка: одинаковая относительная точность в тени и на свету, без пятен и квадратов
 def save(name, rgb, mask, grey=False):
@@ -81,11 +98,12 @@ def save(name, rgb, mask, grey=False):
         u = np.clip(e * 255 + .5 + (rng.random(e.shape[:2] + (() if grey else (1,))) - .5) * .7, 0, 255).astype(np.uint8); Image.fromarray(u).save(f'out/{name}_{r}.png', compress_level=1)
     json.dump({'eps': eps, 'K': K, 'max': mx, 'med': med, 'cover': float(mask.mean())}, open(f'out/{name}.json', 'w')); log(name, 'max', mx, 'med', med)
 # «чёрные» тексели под примыкающими деталями не должны просачиваться наружу
-def okmask(rgb, mask): lum = rgb.sum(-1); return mask & (lum > np.percentile(lum[mask], 50) * .004)
+def okmask(rgb, mask):
+    global MASK; MASK = mask; lum = rgb.sum(-1); hid = mask & (lum <= np.percentile(lum[mask], 50) * .004); return mask & ~binary_dilation(hid, np.ones((3, 3)))
 if SET == 'A':
     sun = next(o for o in bpy.data.objects if o.type == 'LIGHT' and o.data.type == 'SUN'); bgs = sc.world.node_tree.nodes['Background'].inputs[1]
     sun.hide_render = True; sky, mask = run({'DIRECT', 'INDIRECT'}, SPP); good = okmask(sky, mask); sky = clean(sky, good)
     sun.hide_render = False; bgs.default_value = 0; ind, _ = run({'INDIRECT'}, SPP); ind = clean(ind, good); save('A', sky + ind, mask)
-    d, _ = run({'DIRECT'}, max(16, SPP // 2)); d /= np.array([1, .80, .58], np.float32); save('S', clean(d, mask), mask, True)
+    d, _ = run({'DIRECT'}, 192); d /= np.array([1, .80, .58], np.float32); save('S', fill(d, good), mask, True)
 else:
     rgb, mask = run({'DIRECT', 'INDIRECT'}, SPP); good = okmask(rgb, mask); save(SET, clean(rgb, good), mask)
