@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Квартира 33,9 м²: дизайн в 3D</title>
+<meta name="description" content="Дизайн квартиры 33,9 м² в 3D: можно пройти по комнатам, открыть двери, включить свет.">
+<meta name="robots" content="noindex,nofollow">
+<meta property="og:type" content="website"><meta property="og:locale" content="ru_RU"><meta property="og:url" content="https://iliaabashev-lab.github.io/demo/kv-339/">
+<meta property="og:title" content="Квартира 33,9 м²: дизайн в 3D"><meta property="og:description" content="Пройдите по комнатам, откройте двери, включите вечер и ночь.">
+<meta property="og:image" content="https://iliaabashev-lab.github.io/demo/kv-339/cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#d9cbb6">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Квартира 3D"><link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b1815'/%3E%3Cpath d='M7 25V11l9-5 9 5v14h-6v-8h-6v8z' fill='%23d08a55'/%3E%3C/svg%3E">
+<!--CSS-->
+</head>
+<body data-view="top" data-light="day">
+<canvas id="c" tabindex="0" aria-label="Трёхмерная модель квартиры"></canvas>
+<div id="labels"></div>
+<header class="ui"><h1>Квартира 33,9 м²</h1><p>дизайн-проект</p></header>
+<div id="light" class="ui p" role="group" aria-label="Время суток"><button type="button" data-light="day" aria-pressed="true">День</button><button type="button" data-light="eve" aria-pressed="false">Вечер</button><button type="button" data-light="night" aria-pressed="false">Ночь</button></div>
+<section id="card" class="ui p" aria-live="polite"></section>
+<div id="map" class="ui p" role="img" aria-label="План квартиры"></div>
+<div id="joy" class="ui p" aria-label="Ходьба"><i></i></div>
+<section id="panel" class="ui p" aria-label="Свет и экран"><div class="lt"><h3>Свет по комнатам</h3><div id="sw"></div><button type="button" class="wide" data-a="alloff">Выключить всё</button><h3>Телевизор</h3><div class="seg"><button type="button" data-tv="0">Камин</button><button type="button" data-tv="1">Часы</button><button type="button" data-tv="2">Дюны</button><button type="button" data-tv="3">Выкл.</button></div></div><div id="walls"><h3>Стены</h3><div class="chips"></div><h3 class="t2">Цвета и вещи</h3><p class="note">Нажмите на любой предмет в комнате: можно сменить цвет, заменить или убрать. Пол и ковёр выбираются долгим нажатием.</p><div id="quick"></div><div id="gone" hidden><h3><span></span><button type="button" class="lnk" data-a="backall">Вернуть всё</button></h3><div class="list"></div></div><div class="two"><button type="button" class="wide" data-a="share">Поделиться</button><button type="button" class="wide" data-a="resetall">Как было</button></div></div>
+<div id="paint"><h3><span></span><button type="button" class="x" data-a="unpaint" aria-label="Закрыть"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></h3><div class="parts"></div><div class="skins"></div><div class="sws"></div><div class="pal"><div id="sv" role="slider" aria-label="Насыщенность и яркость" tabindex="0"><i></i></div><div id="hue" role="slider" aria-label="Оттенок" tabindex="0"><i></i></div></div><div class="foot"><label class="like"><input type="checkbox"><u></u><span>Все такие же</span></label><button type="button" class="lnk" data-a="uncolor">Как было</button></div></div></section>
+<section id="obj" class="ui p" aria-live="polite" aria-label="Выбранный предмет"><h3><span></span><button type="button" class="x" data-a="unobj" aria-label="Закрыть"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></h3><div class="acts"></div></section>
+<nav id="dock" class="ui" aria-label="Навигация">
+<div id="rooms" class="p"></div>
+<div id="tools" class="p">
+<button type="button" data-a="view"><svg class="i" viewBox="0 0 24 24"><path d="M4 9l8-5 8 5v11H4z"/><path d="M10 20v-6h4v6"/></svg><span>Войти</span></button>
+<button type="button" data-a="tour" aria-pressed="false" title="Прогулка по комнатам" aria-label="Прогулка по комнатам"><svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg><span>Прогулка</span></button>
+<button type="button" data-a="walls" aria-expanded="false" title="Обои, цвета и вещи" aria-label="Обои, цвета и вещи"><svg class="i" viewBox="0 0 24 24"><path d="M5 4h12v5H5zM17 6.5h2.5V12H11v3M9.5 15h3v5.5h-3z"/></svg></button>
+<button type="button" data-a="panel" aria-expanded="false" title="Свет и экран" aria-label="Свет и экран"><svg class="i" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5.9 1 .9 1.6h5.2c0-.6.3-1.1.9-1.6A6 6 0 0 0 12 3z"/></svg></button>
+<button type="button" data-a="photo" title="Сохранить снимок" aria-label="Сохранить снимок"><svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg></button>
+<button type="button" data-a="help" title="Как управлять" aria-label="Как управлять"><svg class="i" viewBox="0 0 24 24"><path d="M9.2 9.2a2.9 2.9 0 1 1 4 2.7c-.8.4-1.2.9-1.2 1.9M12 17.4v.1"/><circle cx="12" cy="12" r="9"/></svg></button>
+</div></nav>
+<button type="button" id="eye" class="p" data-a="hide" aria-pressed="false" aria-label="Спрятать кнопки"><svg class="i" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="off" d="M4 20L20 4"/></svg></button>
+<button type="button" id="full" class="p" data-a="full" aria-pressed="false" aria-label="На весь экран"><svg class="i" viewBox="0 0 24 24"><path class="a" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="b" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
+<i id="dot" aria-hidden="true"></i><div id="aim" aria-live="off"></div><div id="esc" class="p"><span class="a"><kbd>Esc</kbd>показать курсор для меню</span><span class="b">Щёлкните по комнате, чтобы осматриваться мышью</span><span class="f"><kbd>F11</kbd>полный экран</span></div>
+<button type="button" id="look" class="p" data-a="look" aria-pressed="true" aria-label="Взгляд за мышью" title="Взгляд за мышью (M)"><svg class="i" viewBox="0 0 24 24"><path d="M6 3.5v14l3.8-3.4 2.6 6 2.7-1.2-2.6-5.8H18z"/><path class="off" d="M4 20L20 4"/></svg></button>
+<div id="toast" class="ui p" role="status"><span></span><button type="button" hidden></button></div><div id="tip" class="p"></div>
+<dialog id="help"><h2>Как управлять</h2><dl>
+<div class="touch"><dt>Провести пальцем</dt><dd>осмотреться или повернуть макет</dd><dt>Джойстик</dt><dd>идти</dd><dt>Нажать на пол</dt><dd>подойти к этому месту</dd><dt>Нажать на предмет</dt><dd>открыть, включить, перекрасить, заменить или убрать</dd><dt>Подержать палец на полу</dt><dd>сменить цвет и покрытие пола</dd><dt>Кнопка с валиком</dt><dd>обои и список убранных вещей</dd><dt>Развести два пальца</dt><dd>рассмотреть вблизи</dd><dt>Кнопка с глазом</dt><dd>спрятать и вернуть кнопки</dd><dt>Кнопка с уголками</dt><dd>тур на весь экран</dd></div>
+<div class="touch mouse" style="display:contents"><dt>Мышь</dt><dd>ведёт взгляд, щелчок действует на то, что под точкой в центре; макет крутится с зажатой кнопкой</dd><dt>Esc</dt><dd>вернуть курсор для кнопок и панелей, щелчок по комнате снова его прячет</dd><dt>F11</dt><dd>полный экран</dd><dt>Z</dt><dd>вернуть вещь, которую только что убрали</dd><dt>M</dt><dd>осматриваться с зажатой кнопкой мыши или без неё</dd><dt>Колесо</dt><dd>рассмотреть вблизи</dd><dt>W A S D, стрелки</dt><dd>идти</dd><dt>Щелчок по полу</dt><dd>подойти к этому месту</dd><dt>Щелчок по предмету</dt><dd>открыть, включить, перекрасить, заменить или убрать, то же F</dd><dt>Долгий щелчок по полу</dt><dd>сменить цвет и покрытие пола</dd><dt>Кнопка с валиком</dt><dd>обои и список убранных вещей</dd><dt>1–6</dt><dd>комнаты</dd><dt>L, T, V</dt><dd>время суток, экран, вид</dd><dt>H</dt><dd>спрятать кнопки</dd></div>
+</dl><button type="button" class="wide" data-a="close">Понятно</button></dialog>
+<dialog id="home" class="dlg"><h2>Тур на весь экран</h2><p>Safari на айфоне не убирает свои панели по кнопке. Зато с экрана «Домой» тур открывается целиком, как приложение.</p><ol>
+<li>Нажмите в Safari «Поделиться» <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7l4-3.8L16 7M7 10.5H5.5v10h13v-10H17"/></svg>. Если её не видно, она в меню «•••».</li><li>Выберите «На экран „Домой“» и «Добавить».</li><li>Откройте тур с новой иконки.</li></ol><p>Ссылка открылась внутри Telegram или другой программы? Сначала откройте её в Safari.</p><button type="button" class="wide" data-a="unhome">Понятно</button></dialog>
+<div id="load"><h1>Квартира 33,9 м²</h1><div><u></u></div><span>0 %</span></div>
+<noscript>Для просмотра нужен включённый JavaScript.</noscript>
+<!--JS-->
+</body>
+</html>

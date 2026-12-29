@@ -1,0 +1,28 @@
+name: kv-build
+on: { push: { branches: [kv-build], paths: ['kv-src/**', '.github/workflows/kv-build.yml'] } }
+permissions: { contents: write }
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { mid: ['0', '1'] } }
+    steps:
+      - name: Дождаться света без мелочей
+        if: matrix.mid == '1'
+        run: for i in $(seq 1 200); do git ls-remote --exit-code https://github.com/iliaabashev-lab/demo.git refs/heads/bake-338-mid && exit 0; sleep 15; done; exit 1
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "kv-339\nkv-src\n.github", fetch-depth: 1 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          pip install -q numpy scipy pillow opencv-python-headless
+          cd kv-src && npm ci --no-audit --no-fund --silent && MID=${{ matrix.mid }} sh tools/cloud.sh ../kv-339 ../site
+      - name: Сложить готовое в ветку
+        run: |
+          git config user.name kv && git config user.email kv@localhost
+          mv kv-src/dist/kvartira.html /tmp/ && cp kv-src/dist/tmp/audit.txt /tmp/
+          git fetch -q --depth 1 origin main && git checkout -q -f -B next FETCH_HEAD && rm -rf kv-339 && mv site kv-339 && git add -A kv-339
+          git commit -qm "Квартира 3D: свет без следов от убранных вещей, сборка в облаке" && git push -qf origin next:kv-next-${{ matrix.mid }}
+          git checkout -q --orphan one && git rm -rqf --cached . && mkdir -p one && split -b 90m /tmp/kvartira.html one/part_ && cp /tmp/audit.txt one/ && git add --sparse -f one && git commit -qm "Один файл" && git push -qf origin one:kv-one-${{ matrix.mid }}

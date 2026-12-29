@@ -1,0 +1,1 @@
+{"name":"kvartira-20","private":true,"type":"module","version":"2.0.0","dependencies":{"@fontsource-variable/jetbrains-mono":"^6.0.1","@fontsource-variable/onest":"^6.0.1","esbuild":"^0.28.2","sharp":"^0.35.6","three":"^0.168.0","three-mesh-bvh":"^0.7.8","watlas":"^1.0.1"}}
