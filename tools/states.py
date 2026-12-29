@@ -15,7 +15,8 @@ class States:
         t = {}
         for p in s.PC: t.setdefault(p['it'], set()).add(p['t'])
         s.alts = {k for k, v in I.items() if v.get('alt')}
-        s.rugs = {k for k in I if RUG.match(k)}; s.rug0 = s.rugs - s.alts; s.rug1 = s.rugs & s.alts
+        s.rugs = {k for k in I if RUG.match(k) or I[k].get('over')};  # накладки на фасады тоже тонкие: тени не дают
+        s.over = {k for k in I if I[k].get('over')}; s.rug0 = s.rugs - s.alts; s.rug1 = s.rugs & s.alts
         s.rm = {k for k, v in I.items() if v.get('rm') and k not in s.alts}
         s.inner = {k for k in s.rm if t.get(k) == {1}}; R = s.rm - s.inner - s.rugs
         s.big = {k for k in R if I[k].get('big')}; s.small = R - s.big
@@ -25,8 +26,8 @@ class States:
             for k in sorted(L, key=lambda k: (-s.vol(k), k)):
                 d = [min([gap(I[k]['b'], I[q]['b']) for q in g], default=9.) for g in G]; G[int(np.argmax(d))].append(k)
             for j, g in enumerate(G): s.cls[name + str(j)] = sorted(g)
-        s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1'], 'vc': ['table~2']}
-        assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts
+        s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1', 'bed~1', 'basin~1', 'sink~1'], 'vc': ['table~2', 'bar~1', 'wash~1', 'sconce0~1', 'sconce1~1', 'throw_bed~1'] + sorted(k for k in s.alts if re.match(r'pil\d+~1$', k))}
+        assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts ^ (set(sum(s.new.values(), [])) | s.rug1)
         s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
     def vol(s, k): b = s.I[k]['b']; return (b[3] - b[0]) * (b[4] - b[1] + .05) * (b[5] - b[2])
     def desc(s, k): return {k}.union(*[s.desc(q) for q in s.kids.get(k, [])])
@@ -68,14 +69,14 @@ class Geo:
         return k
     # show — что видят лучи, tg[атлас] — где считать свет, ghost — ковры: лежат плоско, тени не дают, поэтому пол под ними посчитан как голый
     def plan(g, st, SET='A'):
-        S = g.S; op = S.isopen(st); add = g.isin(S.add(st)); show = (~g.isin(S.alts) | add) & ((g.kind != 1) | op) & ~g.isin(S.gone(st)); ghost = g.isin(S.rugs); lit = g.cls < (2 if SET == 'C' else 3); tg = {}
+        S = g.S; op = S.isopen(st); add = g.isin(S.add(st)); show = (~g.isin(S.alts) | add) & ((g.kind != 1) | op) & ~g.isin(S.gone(st)); ghost = g.isin(S.rugs); lit = g.cls < (2 if SET == 'C' else 3); tg = {}; r1 = g.isin(S.rug1) & ~g.at2
         if st == 'open': tg[1] = show & ~g.at2 & lit & ((g.back & (g.mv >= 0)) | g.inn)
         if op: tg[2] = show & g.at2 & (g.kind == 1) & lit
         elif st[0] == 'x': tg[2] = add & g.at2 & lit & ~ghost
-        elif st == 'lamp': tg[1] = show & ~g.at2 & lit
+        elif st == 'lamp': tg[1] = (show | r1) & ~g.at2 & lit
         else:
             k = g.near([q for c in S.changed(st) for q in ([c] if st[0] == 'v' else S.desc(c))] + [q for c in S.new.get(st, []) for q in S.old(c)], S.reach(st)) if S.changed(st) and st != 'n' else np.ones(g.N, bool)
-            tg[1] = (show | g.isin(S.rug0)) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k | add)
+            tg[1] = (show | g.isin(S.rug0) | r1) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k | add)
         return show & ~ghost, {a: k for a, k in tg.items() if k.any()}, ghost
     def rugs(g, alb): return [[*(g.S.I[k]['b'][i] for i in (0, 3, 2, 5)), *alb[int(np.bincount(g.T['m'][g.name == k].ravel()).argmax())][:3]] for k in sorted(g.S.rug0)]
 def rugmat(nt, sock, rugs):  # пол под ковром отражает свет цветом ковра
