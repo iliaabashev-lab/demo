@@ -5,27 +5,41 @@ jobs:
   bake:
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    strategy: { fail-fast: false, matrix: { set: [A, B, L, C] } }
+    strategy: { fail-fast: false, matrix: { set: [A, B, L, C], seed: [1, 2, 3, 4] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
-          pip install -q bpy==4.2.0 "numpy<2" scipy pillow --extra-index-url https://download.blender.org/pypi/
+          pip install -q bpy==4.2.0 "numpy<2" --extra-index-url https://download.blender.org/pypi/
+          python tools/bake.py ${{ matrix.set }} $(cat bake/quality.txt) ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        with: { name: 'raw-${{ matrix.set }}-${{ matrix.seed }}', path: out, compression-level: 1, retention-days: 1 }
+  finish:
+    needs: bake
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { set: [A, B, L, C] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'raw-${{ matrix.set }}-*', path: raw, merge-multiple: true }
+      - run: |
+          pip install -q "numpy<2" scipy pillow
           mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
-          python tools/bake.py ${{ matrix.set }} $(cat bake/quality.txt)
+          python tools/finish.py ${{ matrix.set }} raw
           npm i --no-save --silent sharp@0.33.5 && node tools/enc.mjs && ls -la out
       - uses: actions/upload-artifact@v4
-        with: { name: 'lm-${{ matrix.set }}', path: out }
+        with: { name: 'lm-${{ matrix.set }}', path: out, retention-days: 1 }
   collect:
-    needs: bake
-    if: always()
+    needs: finish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: got, merge-multiple: true }
+        with: { pattern: 'lm-*', path: got, merge-multiple: true }
       - run: |
           mkdir -p lightmaps && cp got/* lightmaps/ && git config user.name bake && git config user.email bake@localhost
           git add lightmaps && git commit -qm "Карты света" && git pull -q --rebase && git push -q
