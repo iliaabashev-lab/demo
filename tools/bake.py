@@ -26,6 +26,8 @@ def load(name):
     nn = a['n'].astype(np.float32); nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-6); me.normals_split_custom_set(nn)
     ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); log(name, n // 3); return ob
 main, shell, cast, ceil = load('main'), load('shell'), load('cast'), (None if SET == 'C' else load('ceil'))
+# наружные грани стен закрывают полости: без них полоса пола под отделкой видит небо
+if SET != 'C': load('outer')
 # свет для макета: наружные стены там спрятаны, поэтому тень они не дают
 if SET == 'C': shell.visible_shadow = shell.visible_diffuse = shell.visible_glossy = False
 # свет

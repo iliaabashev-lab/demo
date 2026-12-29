@@ -58,15 +58,22 @@ _ob = {}
 def OBJ(lab):
     if 'o' not in _ob: _ob['o'] = find_objects(lab)
     return _ob['o']
-# логарифмическая кодировка: одинаковая относительная точность в тени и на свету
+# Кодировка: зелёный канал — логарифм яркости, красный и синий — логарифмы отношений к зелёному в узких пределах.
+# Восьми бит на широкий диапазон мало: шаг 3 % по каналам давал розовые и зелёные пятна. Так шаг оттенка около 0,5 %.
 def save(name, rgb, mask, grey=False):
-    R = rgb.shape[0]; med = float(np.median(rgb[mask])); eps = max(med * .25, 1e-6) if not grey else .02; mx = float(np.percentile(rgb[mask].max(-1), 99.97)); K = math.log(1 + mx / eps)
-    half = rgb.reshape(R // 2, 2, R // 2, 2, 3).mean((1, 3)); rng = np.random.default_rng(1)
+    R = rgb.shape[0]; med = float(np.median(rgb[mask])); eps = max(med * .25, 1e-6) if not grey else .02; half = rgb.reshape(R // 2, 2, R // 2, 2, 3).mean((1, 3)); rng = np.random.default_rng(1); J = {'med': med, 'cover': float(mask.mean())}
+    if grey: mx = float(np.percentile(rgb[mask].max(-1), 99.97))
+    else:
+        mx = float(np.percentile(rgb[mask][:, 1], 99.98)); m = rgb[mask].mean(0); d = eps * .3 * m / max(m[1], 1e-9); rat = lambda x, k: np.log((x[..., k] + d[k]) / (x[..., 1] + d[1]))
+        c = []; q = rgb[mask]
+        for k in (0, 2): lo, hi = np.percentile(rat(q, k), [.02, 99.98]); c += [float(lo), float(max(hi - lo, .05))]
+        J['c'] = c
+    K = math.log(1 + mx / eps); J.update(eps=eps, K=K, max=mx)
     for x, r in ((rgb, R), (half, R // 2)):
-        e = np.log1p(np.minimum(x, mx) / eps) / K
-        if grey: e = e.mean(-1)
-        u = np.clip(e * 255 + .5 + (rng.random(e.shape[:2] + (() if grey else (1,))) - .5) * .7, 0, 255).astype(np.uint8); Image.fromarray(u).save(f'out/{name}_{r}.png', compress_level=1)
-    json.dump({'eps': eps, 'K': K, 'max': mx, 'med': med, 'cover': float(mask.mean())}, open(f'out/{name}.json', 'w')); log(name, 'max', mx, 'med', med)
+        if grey: e = (np.log1p(np.minimum(x, mx) / eps) / K).mean(-1)
+        else: e = np.stack([(rat(x, 0) - c[0]) / c[1], np.log1p(np.minimum(x[..., 1], mx) / eps) / K, (rat(x, 2) - c[2]) / c[3]], -1)
+        u = np.clip(e * 255 + .5 + (rng.random(e.shape) - .5) * .9, 0, 255).astype(np.uint8); Image.fromarray(u).save(f'out/{name}_{r}.png', compress_level=1)
+    json.dump(J, open(f'out/{name}.json', 'w')); log(name, J)
 if __name__ == '__main__':
     if SET == 'A':
         sky, mask = mean('A'); good = okmask(sky, mask); ind, _ = mean('I'); save('A', clean(sky, good, mask) + clean(ind, good, mask), mask)

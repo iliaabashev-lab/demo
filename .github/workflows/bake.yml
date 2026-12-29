@@ -1,6 +1,7 @@
 name: light-bake
 on: { push: { branches: [bake-338], paths: ['bake/**'] } }
 permissions: { contents: write }
+concurrency: { group: light-bake, cancel-in-progress: true }
 jobs:
   bake:
     runs-on: ubuntu-latest
