@@ -89,7 +89,7 @@ class Under:
             del f
         cz = s.calm(E, me); z0 |= cz
         for x in lost: s.dark(E, x)
-        near = binary_dilation(s.H, np.ones((3, 3)), 6) | z0; hit = np.nonzero(near.reshape(G, T, G, T).any((1, 3)).ravel()[t])[0]; out = dict(z); out['W'] = z['W'].copy()
+        pad = s.margin(E); z, t, ty, tx = s.grow(z, E, pad | z0); near = binary_dilation(s.H, np.ones((3, 3)), 6) | z0 | pad; hit = np.nonzero(near.reshape(G, T, G, T).any((1, 3)).ravel()[t])[0]; out = dict(z); out['W'] = z['W'].copy()
         for k in E:
             d = z['D' + k].copy()
             for i in hit: y, x = ty[i] * T, tx[i] * T; m = near[y:y + T, x:x + T]; d[i][m] = np.round((E[k][y:y + T, x:x + T] - s.new[k][y:y + T, x:x + T].astype(np.float32))[m] * 4)
@@ -117,6 +117,28 @@ class Under:
                     if not bad.any() or bad.sum() > .7 * zone.sum(): continue
                     v = np.ascontiguousarray(e); f = Fill(bad, P & ~bad & ~far[b][w], sub=True); f(v); e[bad] = v[bad]; done[b][w] |= bad
         return done
+    # Запас вокруг кусков развёртки: у мелких карт он подмешивается к краю, поэтому берёт новый свет ближайшей точки куска. Без этого по кромкам оставалась тёмная нитка
+    def margin(s, E):
+        chg = np.zeros((R, R), np.uint8)
+        for k in E: chg |= (np.abs(E[k] - s.new[k]).max(-1) > 1.5).astype(np.uint8)
+        chg[~s.cover] = 0; pad = (dilate(chg, np.ones((13, 13), np.uint8)) > 0) & ~s.cover
+        if not hasattr(s, 'nb'): iy, ix = distance_transform_edt(~s.cover, return_distances=False, return_indices=True); s.nb = iy.astype(np.int16), ix.astype(np.int16)
+        y, x = np.nonzero(pad); iy, ix = s.nb[0][y, x], s.nb[1][y, x]
+        for k in E: E[k][y, x] = E[k][iy, ix]
+        return pad
+    def grow(s, z, E, zone):  # плитки, которых в поправке не было, а свет в них теперь меняется
+        T, G = 16, R // 16; m = np.zeros((R, R), bool)
+        for k in E: m |= np.abs(E[k] - s.new[k]).max(-1) > 1.5
+        m &= zone; have = np.zeros(G * G, bool); have[z['t']] = True; add = np.nonzero(m.reshape(G, T, G, T).any((1, 3)).ravel() & ~have)[0]; t = z['t'].astype(np.int64)
+        if len(add):
+            W = np.zeros((G * 8, G * 8, 3), np.uint8); ok = np.zeros((G * 8, G * 8), bool)
+            for i, q in enumerate(t.tolist()): W[q // G * 8:q // G * 8 + 8, q % G * 8:q % G * 8 + 8] = z['W'][i]; ok[q // G * 8:q // G * 8 + 8, q % G * 8:q % G * 8 + 8] = True
+            iy, ix = distance_transform_edt(~ok, return_distances=False, return_indices=True); w = np.stack([W[iy[q // G * 8:q // G * 8 + 8, q % G * 8:q % G * 8 + 8], ix[q // G * 8:q // G * 8 + 8, q % G * 8:q % G * 8 + 8]] for q in add.tolist()])
+            n = np.concatenate([t, add]); o = np.argsort(n, kind='stable'); z = dict(z)
+            for k in list(z):
+                if k[0] == 'D': z[k] = np.concatenate([z[k], np.zeros((len(add), *z[k].shape[1:]), z[k].dtype)])[o]
+            z['W'] = np.concatenate([z['W'], w])[o]; z['t'] = n[o].astype(z['t'].dtype); t = n[o]
+        print('  новых плиток по краям', len(add), flush=True); return z, t, *np.divmod(t, G)
     # Клетка, которую шум расчёта приписал чужой вещи, после «убрать» оставалась тёмной точкой: берём хозяев у соседей
     def specks(s, W, t, n):
         if n >= 60: return W
