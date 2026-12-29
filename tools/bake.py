@@ -53,25 +53,39 @@ else:
         p, q = Vector(l['pos']), Vector(l['to']); dr = q - p
         if l['t'] == 'spot': light('SPOT', p, basis(dr), l['p'], spot_size=math.radians(l['size']), spot_blend=.75, shadow_soft_size=.022, color=(1, .80, .60))
         else: light('AREA', p, basis(dr, dr.cross(Vector((0, 0, 1))).normalized() if l['c'] == 'halo' and l['w'] < .2 else None), l['p'], shape='RECTANGLE', size=l['w'], size_y=l['h'], color=WARM[l['c']])
-b = sc.render.bake; b.use_pass_direct = b.use_pass_indirect = True; b.use_pass_color = False; b.margin = 0; b.use_clear = False; b.target = 'IMAGE_TEXTURES'
-for ob in [main, ceil]:
-    if not ob: continue
-    bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=0, use_clear=False); log('готово', ob.name)
-a = np.empty(RES * RES * 4, np.float32); img.pixels.foreach_get(a); a = a.reshape(RES, RES, 4)[::-1]  # строка 0 — верх
-mask = a[..., 3] > .5; rgb = np.nan_to_num(a[..., :3].copy()); log('покрытие', mask.mean())
+b = sc.render.bake; b.use_pass_color = False; b.margin = 0; b.use_clear = False; b.target = 'IMAGE_TEXTURES'
 from scipy.ndimage import distance_transform_edt
+from PIL import Image
+os.makedirs('out', exist_ok=True)
+def run(passes, spp):
+    cy.samples = spp; img.pixels.foreach_set(np.zeros(RES * RES * 4, np.float32)); img.update()
+    for ob in [main, ceil]:
+        if not ob: continue
+        bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True); bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.bake(type='DIFFUSE', pass_filter=passes, margin=0, use_clear=False); log('готово', ob.name, passes)
+    a = np.empty(RES * RES * 4, np.float32); img.pixels.foreach_get(a); a = a.reshape(RES, RES, 4)[::-1]  # строка 0 — верх
+    return np.nan_to_num(a[..., :3].copy()), a[..., 3] > .5
 def fill(x, k): idx = distance_transform_edt(~k, return_distances=False, return_indices=True); return x[idx[0], idx[1]]
 def pfm(p, x): open(p, 'wb').write(f'PF\n{x.shape[1]} {x.shape[0]}\n-1.0\n'.encode() + x[::-1].astype('<f4').tobytes())
 def rpfm(p):
     with open(p, 'rb') as f: f.readline(); w, h = map(int, f.readline().split()); f.readline(); return np.frombuffer(f.read(), '<f4').reshape(h, w, 3)[::-1]
+def clean(rgb, good):
+    pfm('in.pfm', fill(rgb, good)); subprocess.run(['oidn/bin/oidnDenoise', '-f', 'RTLightmap', '--hdr', 'in.pfm', '-o', 'dn.pfm'], check=True); log('шум убран'); return fill(np.maximum(rpfm('dn.pfm'), 0), good)
+# логарифмическая кодировка: одинаковая относительная точность в тени и на свету, без пятен и квадратов
+def save(name, rgb, mask, grey=False):
+    med = float(np.median(rgb[mask])); eps = max(med * .25, 1e-6) if not grey else .02; mx = float(np.percentile(rgb[mask].max(-1), 99.97)); K = math.log(1 + mx / eps)
+    half = rgb.reshape(RES // 2, 2, RES // 2, 2, 3).mean((1, 3)); rng = np.random.default_rng(1)
+    for x, r in ((rgb, RES), (half, RES // 2)):
+        e = np.log1p(np.minimum(x, mx) / eps) / K
+        if grey: e = e.mean(-1)
+        u = np.clip(e * 255 + .5 + (rng.random(e.shape[:2] + (() if grey else (1,))) - .5) * .7, 0, 255).astype(np.uint8); Image.fromarray(u).save(f'out/{name}_{r}.png', compress_level=1)
+    json.dump({'eps': eps, 'K': K, 'max': mx, 'med': med, 'cover': float(mask.mean())}, open(f'out/{name}.json', 'w')); log(name, 'max', mx, 'med', med)
 # «чёрные» тексели под примыкающими деталями не должны просачиваться наружу
-lum = rgb.sum(-1); ref = np.percentile(lum[mask], 50); good = mask & (lum > ref * .004)
-os.makedirs('out', exist_ok=True); pfm('in.pfm', fill(rgb, good))
-subprocess.run(['oidn/bin/oidnDenoise', '-f', 'RTLightmap', '--hdr', 'in.pfm', '-o', 'dn.pfm'], check=True); rgb = np.maximum(rpfm('dn.pfm'), 0); log('шум убран')
-rgb = fill(rgb, good); mx = float(np.percentile(rgb[mask].max(-1), {'A': 99.7}.get(SET, 99.93)))
-from PIL import Image
-e = np.sqrt(np.clip(rgb / mx, 0, 1)); rng = np.random.default_rng(1); u8 = np.clip(e * 255 + rng.random(e.shape[:2] + (1,)), 0, 255).astype(np.uint8)
-im = Image.fromarray(u8); im.save(f'out/{SET}_{RES}.webp', quality=92, method=5)
-f = e.reshape(RES // 2, 2, RES // 2, 2, 3).mean((1, 3)); Image.fromarray((f * 255 + .5).astype(np.uint8)).save(f'out/{SET}_{RES//2}.webp', quality=92, method=5)
-json.dump({'max': mx, 'med': float(np.median(rgb[mask])), 'cover': float(mask.mean())}, open(f'out/{SET}.json', 'w')); log('max', mx)
+def okmask(rgb, mask): lum = rgb.sum(-1); return mask & (lum > np.percentile(lum[mask], 50) * .004)
+if SET == 'A':
+    sun = next(o for o in bpy.data.objects if o.type == 'LIGHT' and o.data.type == 'SUN'); bgs = sc.world.node_tree.nodes['Background'].inputs[1]
+    sun.hide_render = True; sky, mask = run({'DIRECT', 'INDIRECT'}, SPP); good = okmask(sky, mask); sky = clean(sky, good)
+    sun.hide_render = False; bgs.default_value = 0; ind, _ = run({'INDIRECT'}, SPP); ind = clean(ind, good); save('A', sky + ind, mask)
+    d, _ = run({'DIRECT'}, max(16, SPP // 2)); d /= np.array([1, .80, .58], np.float32); save('S', clean(d, mask), mask, True)
+else:
+    rgb, mask = run({'DIRECT', 'INDIRECT'}, SPP); good = okmask(rgb, mask); save(SET, clean(rgb, good), mask)

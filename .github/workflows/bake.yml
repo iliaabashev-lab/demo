@@ -15,6 +15,7 @@ jobs:
           pip install -q bpy==4.2.0 "numpy<2" scipy pillow --extra-index-url https://download.blender.org/pypi/
           mkdir oidn && curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
           python tools/bake.py ${{ matrix.set }} $(cat bake/quality.txt)
+          npm i --no-save --silent sharp@0.33.5 && node tools/enc.mjs && ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: 'lm-${{ matrix.set }}', path: out }
   collect:
