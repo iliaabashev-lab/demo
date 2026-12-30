@@ -46,7 +46,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { pattern: 'P-*', path: p, merge-multiple: true }
       - run: |
-          git config user.name kv && git config user.email kv@localhost; mkdir -p /tmp/rep && cp p/rep_*.txt /tmp/rep/; mv kvb/kv-src /tmp/kv-src; rm -rf kvb; mv p /tmp/p
+          git config user.name kv && git config user.email kv@localhost; mkdir -p /tmp/rep && cp p/rep_*.txt /tmp/rep/; mv p/err_*.jpg /tmp/rep/ || true; mv kvb/kv-src /tmp/kv-src; rm -rf kvb; mv p /tmp/p
           if [ "${{ needs.list.outputs.site }}" = 1 ]; then
             L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_*.webp $L/; cp /tmp/p/p_*.webp $L/
             python3 -c "import json;d={};[d.update(json.load(open(f'/tmp/p/pt_{k}.json'))) for k in 'ASBLC'];json.dump(d,open('$L/pt.json','w'),separators=(',',':'))"

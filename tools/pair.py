@@ -20,6 +20,7 @@ def kin(k):  # вещь и всё, на чём она стоит
     while k in I: o.append(k); k = I[k].get('par')
     return o
 def allowed(st): return {k: set(L) for k, L in S.parts(st)} if '_' in st and st not in ALIAS else {g: set(GI[g]) for g in parts(st)}  # какие вещи каждой группы в этом состоянии и правда изменились
+hit = lambda k, W: any(q in W for q in kin(k[1:])) if k[0] == '^' else k in W  # «^вещь»: убрана сама или вместе с опорой
 # что изменилось в состоянии: вещь, ушедшая вместе с опорой, отдельно не считается
 def wants(st):
     if st == 'n': return {k for k in S.big | S.small if not I[k].get('par')}
@@ -111,8 +112,21 @@ class Atlas:
         return s.O[g]
     def tiles(s, D, th): R, G = s.R, s.G; q = D[..., :CH]; return np.flatnonzero((np.abs(q).max(-1).reshape(G, T, G, T).max((1, 3)) >= th).ravel())
     def cut(s, X, t, n=T): ty, tx = np.divmod(t, s.G); return np.stack([X[y * n:y * n + n, x * n:x * n + n] for y, x in zip(ty.tolist(), tx.tolist())]) if len(t) else np.zeros((0, n, n) + X.shape[2:], X.dtype)
+    def edge(s, gs, okk):  # 0 там, где у какой-то из групп рядом нет своей вещи, 1 в глубине общей области
+        if not hasattr(s, 'cf'): s.cf = s.full.reshape(s.N, 2, s.N, 2).max((1, 3)); s.cl = s.lab.reshape(s.N, 2, s.N, 2).max((1, 3))
+        live = np.ones((s.N, s.N), bool)
+        for g in gs: W = s.own(g)[0]; ids = GI[g]; ok = np.array([i < len(ids) and (g == 'n' or ids[i] in okk[g]) for i in range(256)]); w = W[..., 2] / 255.; a, b = ok[W[..., 0]], ok[W[..., 1]]; live &= np.where(W[..., 3] == 1, a & b, a * w + b * (1 - w)) > .004
+        no = s.cf & ~live
+        if not no.any(): return np.ones((s.N, s.N), np.float32)
+        d, (iy, ix) = distance_transform_edt(~no, return_indices=True); return ss((np.where(s.cl[iy, ix] == s.cl, d, 99) - .5) / 8).astype(np.float32)
+    def rooms(s, st):  # крупные вещи и полные наборы: свет, который меняется во всей комнате, включается, когда из неё убрано всё перечисленное
+        gs = parts(st)
+        if st == 'n' or not (st in ALIAS or all(g[0] in 'gb' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
+        W = sorted(wants(st)); o = []
+        for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple('^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else None)
+        return s.own('n')[0][..., 0], o
     # чьё сочетание отвечает за клетку: две самые вероятные комбинации вещей и доля первой
-    def combos(s, gs, t, okk):
+    def combos(s, gs, t, okk, st=None):
         opt = []
         for g in gs:
             W = s.cut(s.own(g)[0], t, 8).reshape(-1, 4).astype(np.int64); w = W[:, 2] / 255.; both = W[:, 3] == 1; ids = GI[g]; ok = np.array([i < len(ids) and (g == 'n' or ids[i] in okk[g]) for i in range(256)]); a, b = ok[W[:, 0]], ok[W[:, 1]]; opt.append([(np.where(both, 65536 + W[:, 0] * 256 + W[:, 1], W[:, 0]), np.where(both, a & b, a * w)), (W[:, 1], np.where(both, 0, b * (1 - w)))])
@@ -131,13 +145,16 @@ class Atlas:
             if gs == ('n',) and L[0]: L = L[0]
             good[i] = None not in L and len(L) > 0 and not any(q_ in L for k in L if '~' not in k for q_ in kin(k)[1:]); lists.append(tuple(sorted(set(L))) if good[i] else None)
         P = P * good[inv]; o = np.argsort(-P, 1)[:, :2]; p = np.take_along_axis(P, o, 1); c = np.take_along_axis(inv, o, 1)
-        w = p[:, 0] / np.maximum(p.sum(1), 1e-9); dead = p[:, 0] <= 1e-4; c0 = np.where(dead, -1, c[:, 0]); c1 = np.where(dead | (p[:, 1] <= 1e-3), -1, c[:, 1]); w = np.where(c1 < 0, 1., w); return np.stack([c0, c1], -1).reshape(-1, 8, 8, 2).astype(np.int32), w.reshape(-1, 8, 8).astype(np.float32), lists
+        w = p[:, 0] / np.maximum(p.sum(1), 1e-9); dead = p[:, 0] <= 1e-4; c0 = np.where(dead, -1, c[:, 0]); c1 = np.where(dead | (p[:, 1] <= 1e-3), -1, c[:, 1]); w = np.where(c1 < 0, 1., w); f = s.cut(s.edge(gs, okk), t, 8).reshape(-1); rm = s.rooms('_'.join(gs) if st is None else st); lone = np.full(len(f), -1)
+        if rm is not None: z = s.cut(rm[0], t, 8).reshape(-1).astype(np.int64); ln = np.array([len(lists) + i if i < len(rm[1]) and rm[1][i] else -1 for i in range(256)]); lone = ln[z]; lists += [l or None for l in rm[1]]
+        low = (f < 1) & ~dead; c1 = np.where(low & (f < .999), lone, c1); w = np.where(low, w * f if rm is None else f, w); c0 = np.where(dead, lone, c0); c1 = np.where(dead, -1, c1); w = np.where(dead, 1., w)
+        return np.stack([c0, c1], -1).reshape(-1, 8, 8, 2).astype(np.int32), w.reshape(-1, 8, 8).astype(np.float32), lists
     def share(s, u, W):  # доля поправки u в состоянии, где изменились вещи W
-        c, w, L = s.U[u]['c'], s.U[u]['w'], s.U[u]['L']; on = np.array([l is not None and all(k in W for k in l) for l in L] + [False]); return on[c[..., 0]] * w + on[c[..., 1]] * (1 - w)
+        c, w, L = s.U[u]['c'], s.U[u]['w'], s.U[u]['L']; on = np.array([l is not None and all(hit(k, W) for k in l) for l in L] + [False]); return on[c[..., 0]] * w + on[c[..., 1]] * (1 - w)
     def add(s, st, D, m, th, base=None):
         gs = parts(st) if st != 'n' else ('n',); t = s.tiles(D, th)
         if not len(t): log(st, s.a, 'пусто'); return
-        c, w, L = s.combos(gs, t, allowed(st) if st != 'n' else {}); x = s.cut(D, t).astype(np.float16); dead = np.kron(c[..., 0] < 0, np.ones((1, 2, 2), bool)); x[dead] = 0; k = np.nonzero(np.abs(x[..., :CH]).max((1, 2, 3)) >= th)[0]; s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
+        c, w, L = s.combos(gs, t, allowed(st) if st != 'n' else {}, st); x = s.cut(D, t).astype(np.float16); dead = np.kron(c[..., 0] < 0, np.ones((1, 2, 2), bool)); x[dead] = 0; k = np.nonzero(np.abs(x[..., :CH]).max((1, 2, 3)) >= th)[0]; s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
     def total(s, st, skip=()):  # что соберётся в телефоне из уже готовых поправок
         W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) if st != 'n' else None
         for u, q in s.U.items():
@@ -156,7 +173,8 @@ class Atlas:
         if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = blur(np.abs(q[..., :CH]).max(-1), 2.5); q *= ss((am - 1.2) / 2.5)[..., None]; q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
         for u in list(s.U): s.save(u)
     def check(s, st, what, q, m, name):
-        e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}')
+        e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}')
+    def heat(s, st, q, e): v = np.where(e, np.clip(q[..., 0 if CH == 1 else 1] * 5 + 128, 1, 255), 0).astype(np.uint8); Image.fromarray(v[::3, ::3]).save(f'out/err_{KEY}_{st}.jpg', quality=70)
     def pads(s, D): D[s.pad] = D[s.pn]
     def spotfix(s, st, D):
         if s.a == 2 and KEY == 'L' and st[0] == 'i': U = s.spot; K = s.full & ~(cv2.dilate(U.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0); D[U] = 0; s.fill(D, U, K)
@@ -168,7 +186,7 @@ class Atlas:
     def save(s, u):
         q = s.U[u]; t, x, c, w, L = (q[k] for k in ('t', 'x', 'c', 'w', 'L')); x = x.astype(np.float32); a = s.a; nm = u.replace('_', '')
         if a == 1 and len(t) > 300:  # части: крупные вещи по одной, остальное по комнатам
-            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0])] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
+            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0].lstrip('^'))] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
