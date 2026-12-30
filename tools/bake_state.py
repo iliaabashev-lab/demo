@@ -36,7 +36,7 @@ if ST.isopen(STATE):
         else:
             a, u, c = m['a'] * b, np.array(m['ax'], float), np.array(m['p'], float); K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]]); M = np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K; P = (P - c) @ M.T + c; Nn = Nn @ M.T
         T['p'][k] = P; T['n'][k] = np.round(np.clip(Nn, -127, 127))
-RES = {1: 2048 if STATE == 'lamp' else 4096, 2: 2048}; IMG = {}; OB = {}; used = np.zeros(GE.N, bool)
+RES = {1: 2048 if STATE[:4] == 'lamp' else 4096, 2: 2048}; IMG = {}; OB = {}; used = np.zeros(GE.N, bool)
 def hide(ob): ob.visible_shadow = ob.visible_diffuse = ob.visible_glossy = False
 for a, k in tg.items():
     IMG[a] = bpy.data.images.new(f'lm{a}', RES[a], RES[a], alpha=True, float_buffer=True); IMG[a].colorspace_settings.name = 'Non-Color'; IMG[a].generated_color = (0, 0, 0, 0); m = mat(IMG[a]); used |= k
@@ -71,14 +71,14 @@ elif SET == 'C':
     world((1, .985, .96), (.62, .62, .64), (.02, .02, .02), 1.0)
     light('AREA', Vector((-3.0, 8.5, 9.5)), basis(Vector((6.6, -8.5, -6.4))), 2600, shape='DISK', size=2.6, color=(1, .93, .84))
 # Подсветка, встроенная в вещь, уходит вместе с ней (замена светит так же)
-LOST = {lamp for it, lamp in (('ward', 'bed_ward'), ('tvs', 'tv_led'), ('bar', 'bar_led'), ('key', 'hall_key')) if it in ST.gone(STATE) and not any(ST.I[k].get('alt') == it for k in ST.add(STATE))} if STATE != 'lamp' else set(); log('без ламп', sorted(LOST))
+LOST = {lamp for it, lamp in (('ward', 'bed_ward'), ('tvs', 'tv_led'), ('bar', 'bar_led'), ('key', 'hall_key')) if it in ST.gone(STATE) and not any(ST.I[k].get('alt') == it for k in ST.add(STATE))} if STATE[:4] != 'lamp' else set(); log('без ламп', sorted(LOST))
 def lamps(GRP=0):
     for l in J['lights']:
-        if l['lamp'] in LOST or l['set'] != SET or (l.get('open') and not ST.isopen(STATE)) or (STATE == 'lamp' and l.get('k', 0) != GRP): continue
+        if l['lamp'] in LOST or l['set'] != SET or (l.get('open') and not ST.isopen(STATE)) or (STATE[:4] == 'lamp' and l.get('k', 0) != GRP): continue
         p, q = Vector(l['pos']), Vector(l['to']); dr = q - p
         if l['t'] == 'spot': light('SPOT', p, basis(dr), l['p'], spot_size=math.radians(l['size']), spot_blend=.75, shadow_soft_size=.022, color=(1, .80, .60))
         else: light('AREA', p, basis(dr, dr.cross(Vector((0, 0, 1))).normalized() if l['c'] == 'halo' and l['w'] < .2 else None), l['p'], shape='RECTANGLE', size=l['w'], size_y=l['h'], color=WARM[l['c']])
-if SET in 'BL' and STATE != 'lamp': lamps()
+if SET in 'BL' and STATE[:4] != 'lamp': lamps()
 b = sc.render.bake; b.use_pass_color = False; b.margin = 0; b.use_clear = False; b.target = 'IMAGE_TEXTURES'
 os.makedirs('out', exist_ok=True)
 def run(passes, spp, a):
@@ -95,7 +95,7 @@ if SET in 'AIS':  # A — небо, I — отражённое солнце, S �
     if SET == 'A': sun.hide_render = True
     else: bgs.default_value = 0
     raw(SET, {'A': {'DIRECT', 'INDIRECT'}, 'I': {'INDIRECT'}, 'S': {'DIRECT'}}[SET])
-elif STATE == 'lamp':
+elif STATE[:4] == 'lamp':
     for g in range(4 if SET == 'B' else 3):
         for ob in [o for o in bpy.data.objects if o.type == 'LIGHT']: bpy.data.objects.remove(ob)
         lamps(g); raw(f'{SET}{g}', {'DIRECT', 'INDIRECT'})

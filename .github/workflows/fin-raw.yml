@@ -1,0 +1,28 @@
+name: fin-raw
+on: { push: { branches: [bake-338], paths: ['fin/raw.json'] } }
+permissions: { contents: read }
+concurrency: { group: fin-raw, cancel-in-progress: true }
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: { r: '${{ steps.q.outputs.r }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: q
+        run: python3 -c "import json;print('r='+json.dumps(json.load(open('fin/raw.json'))['runs']))" >> $GITHUB_OUTPUT
+  bake:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy: { fail-fast: false, matrix: { run: '${{ fromJson(needs.list.outputs.r) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
+          pip install -q bpy==4.2.0 "numpy<2" --extra-index-url https://download.blender.org/pypi/
+          IFS=: read ST SETS SEED <<< "${{ matrix.run }}"; echo "NAME=raw-$(echo $ST | tr + -)-$SETS-$SEED" >> $GITHUB_ENV
+          for st in ${ST//+/ }; do for s in $(echo $SETS | grep -o .); do python tools/bake_state.py $st $s $(cat bake/spp.txt) $SEED; done; done; ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ env.NAME }}', path: out, compression-level: 1, retention-days: 6 }

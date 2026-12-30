@@ -35,8 +35,9 @@ class States:
         s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1', 'bed~1', 'basin~1', 'sink~1'], 'vc': ['table~2', 'bar~1', 'wash~1', 'sconce0~1', 'sconce1~1', 'throw_bed~1'] + sorted(k for k in s.alts if re.match(r'pil\d+~1$', k))}
         assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts ^ (set(sum(s.new.values(), [])) | s.rug1)
         # Соседи, которые в прошлом расчёте попали в одну группу, разведены; сочетания групп считаются честно, а не складываются
-        s.cls.update(g0=['bed', 'table'], g3=['shelf_bed', 'stool0', 'tab_log'], g4=['stool1', 'tree'], b9=sorted(s.big), s3=['orb1'])  # orb1 стоит на полке из той же группы, поэтому посчитан отдельно
-        s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'i9', 'm9', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
+        s.cls.update(g0=['bed', 'table'], g3=['shelf_bed', 'stool0', 'tab_log'], g4=['stool1', 'tree'], b9=sorted(s.big), s3=['orb1'], d0=['sofa', 'night0', 'night1'])  # d0 — то же, что b1, но тумба с лентой на месте: нужен только карте подсветки
+        #  # orb1 стоит на полке из той же группы, поэтому посчитан отдельно
+        s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'i9', 'm9', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp', 'd0', 'lampn']
     def vol(s, k): b = s.I[k]['b']; return (b[3] - b[0]) * (b[4] - b[1] + .05) * (b[5] - b[2])
     def desc(s, k): return {k}.union(*[s.desc(q) for q in s.kids.get(k, [])])
     def old(s, k): return {s.I[k]['alt']} | set(s.I[k].get('drop', []))
@@ -64,7 +65,7 @@ class States:
     def gone(s, st):
         if '_' in st: return set().union(*[s.ids(p, L) - set(L if p[0] == 'v' else []) for p, L in s.parts(st)])
         if st in s.cls: return set().union(*[s.desc(k) for k in s.cls[st]])
-        if st == 'n': return s.big | s.small | s.inner
+        if st in ('n', 'lampn'): return s.big | s.small | s.inner
         if st in s.new: return set().union(*[s.old(k) for k in s.new[st]])
         if st[0] == 'x': return s.gone('v' + st[1]).union(*[s.desc(k) for k in s.changed(st)])
         return set()
@@ -73,9 +74,9 @@ class States:
         return set(s.new.get('v' + st[1], [])) if st[0] in 'vx' else set()
     def ref(s, st): return 'open' if st[0] == 'i' else 'v' + st[1] if st[0] == 'x' else 'base'
     def isopen(s, st): return st == 'open' or st[0] == 'i'
-    def reach(s, st): return {'g': 2.4, 's': .8, 'x': .8, 'i': .5, 'b': 2.4, 'v': 2.4}.get(st[0], 99)
+    def reach(s, st): return {'g': 2.4, 'd': 2.4, 's': .8, 'x': .8, 'i': .5, 'b': 2.4, 'v': 2.4}.get(st[0], 99)
     def atlases(s, st):
-        if st == 'lamp': return [1]
+        if st[:4] == 'lamp': return [1]
         if st[0] in 'ix': return [2]
         return [1, 2]
 
@@ -119,7 +120,7 @@ class Geo:
             for i, (p, L) in enumerate(P):
                 if p[0] == 'v': tg[2] |= g.isin(L) & g.at2 & lit & np.logical_or.reduce([q for j, q in enumerate(K) if j != i])
         elif st[0] == 'x': tg[2] = add & g.at2 & lit & ~ghost
-        elif st == 'lamp': tg[1] = (show | r1) & ~g.at2 & lit
+        elif st[:4] == 'lamp': tg[1] = (show | r1) & ~g.at2 & lit
         else:
             k = g.near([q for c in S.changed(st) for q in ([c] if st[0] == 'v' else S.desc(c))] + [q for c in S.new.get(st, []) for q in S.old(c)], S.reach(st)) if S.changed(st) and st != 'n' else np.ones(g.N, bool)
             tg[1] = (show | g.isin(S.rug0) | r1) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k | add)
