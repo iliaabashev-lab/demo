@@ -21,12 +21,14 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
   const table = () => (tb ??= (async () => { const q = JSON.parse(await (await get('pt.json')).text()), P = {}; for (const k in q.P) { const [cols, h, f, u] = q.P[k]; let n = 0; P[k] = { cols, h, q: f, u: Uint32Array.from(u, (v) => (n += v)), t: null }; } ID = q.I; SETS = q.L; PT = P; })().catch((e) => { tb = null; throw e; }));
   // листы поправок лежат в памяти видеокарты, пока хватает места: давно не нужные уходят первыми
   const sheets = new Map(), LIMIT = (small ? 40 : 160) * 1e6;
+  // одновременно качается не больше 16 файлов: на сотни запросов сразу браузер отвечает отказом
+  let run_ = 0; const line = [], fetch1 = async (...a) => { if (run_ >= 16) await new Promise((r) => line.push(r)); run_++; try { return await get(...a); } finally { run_--; line.shift()?.(); } };
   // Номера плиток части (разности по 7 бит) лежат в одном файле с её весами. Веса до поры остаются сжатыми: сразу все в видеопамять не поместились бы
-  const list = (key) => { const P = PT[key], [st, a] = key.split('@'); return P.p ??= get(`p_${st}_${a}_W.bin`, null, P.h).then((f) => f.arrayBuffer()).then((b) => { const e = 4 + new DataView(b).getUint32(0, true), v = new Uint8Array(b), t = []; let n = 0, k = 0, z = 0; for (let i = 4; i < e; i++) { k |= (v[i] & 127) << z; if (v[i] > 127) z += 7; else { t.push(n += k); k = z = 0; } } P.b = new Blob([v.subarray(e)], { type: 'image/webp' }); P.t = t; }).catch((e) => { P.p = null; throw e; }); };
+  const list = (key) => { const P = PT[key], [st, a] = key.split('@'); return P.p ??= fetch1(`p_${st}_${a}_W.bin`, null, P.h).then((f) => f.arrayBuffer()).then((b) => { const e = 4 + new DataView(b).getUint32(0, true), v = new Uint8Array(b), t = []; let n = 0, k = 0, z = 0; for (let i = 4; i < e; i++) { k |= (v[i] & 127) << z; if (v[i] > 127) z += 7; else { t.push(n += k); k = z = 0; } } P.b = new Blob([v.subarray(e)], { type: 'image/webp' }); P.t = t; }).catch((e) => { P.p = null; throw e; }); };
   const sheet = (key, w) => {
     const n = key + w; let q = sheets.get(n); if (q) { q.at = ++tick; return q; } const [st, a] = key.split('@'); q = { at: ++tick, size: 0, t: null }; sheets.set(n, q);
     const pic = (f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    q.p = (w ? list(key).then(() => pic(PT[key].b)) : get(`p_${st}_${a}_${PT[key].q ? 8 : a[0] === '1' ? LRT.A.width : 2048}.webp`, null, PT[key].h).then(pic)).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
+    q.p = (w ? list(key).then(() => pic(PT[key].b)) : fetch1(`p_${st}_${a}_${PT[key].q ? 8 : a[0] === '1' ? LRT.A.width : 2048}.webp`, null, PT[key].h).then(pic)).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
   };
   const trim = () => { let sum = 0; for (const [n, q] of [...sheets].sort((x, y) => y[1].at - x[1].at)) if ((sum += q.size) > LIMIT && q.t) { q.t.dispose(); sheets.delete(n); } };
   // Исходные плитки откладываются перед первой правкой. Свет всегда складывается от них заново: если прибавлять и вычитать прямо в карте,
