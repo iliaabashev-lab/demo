@@ -13,10 +13,10 @@ def cells(a, keep):
 if GR == 'n':  # комнаты: в пустой квартире последнюю поправку включает вся комната целиком
     BOX = [((.3, .1), (4.3, 3.2)), ((4.3, .1), (6.9, 2.15)), ((4.3, 2.15), (6.9, 3.95)), None, ((-.1, 3.1), (1.12, 6.6))]
     for a in (1, 2):
-        N, c, P, n = cells(a, (G.at2 == (a == 2)) & (G.cls < 3)); p = P[:, [0, 2]] + n[:, [0, 2]] * .06; D = np.zeros((len(c), 5), np.float32)
+        N, c, P, n = cells(a, (G.at2 == (a == 2)) & (G.cls < 3)); p = P[:, [0, 2]] + n[:, [0, 2]] * .12; D = np.zeros((len(c), 5), np.float32)
         for r, b in enumerate(BOX):
             if b: lo, hi = np.array(b[0]), np.array(b[1]); q = np.maximum(lo - p, p - hi); D[:, r] = np.where((q < 0).all(1), q.max(1), np.linalg.norm(np.maximum(q, 0), axis=1))
-        D[:, 3] = -D[:, [0, 1, 2, 4]].min(1); o = np.argsort(D, 1)[:, :2]; v = np.take_along_axis(D, o, 1); w = .5 + .5 * ss((v[:, 1] - v[:, 0]) / .5); W = np.stack([o[:, 0], o[:, 1], np.round(w * 255), np.zeros(len(c))], 1).astype(np.uint8)
+        D[:, 3] = -D[:, [0, 1, 2, 4]].min(1); o = np.argsort(D, 1)[:, :2]; v = np.take_along_axis(D, o, 1); w = .5 + .5 * ss((v[:, 1] - v[:, 0]) / .16); W = np.stack([o[:, 0], o[:, 1], np.round(w * 255), np.zeros(len(c))], 1).astype(np.uint8)
         np.savez_compressed(f'out/O_n@{a}.npz', c=c, d=np.zeros(len(c), np.uint8), **{k: W for k in 'ASBLC'})
     json.dump([[k for k in sorted(S.big | S.small) if not I[k].get('par') and room(k) == r] for r in range(5)], open('out/O_n.json', 'w')); sys.exit()
 IDS = S.new[GR] if GR[0] == 'v' else S.changed(GR) if GR[0] == 'x' else S.cls[GR]; IDS = [k for k in IDS if not any(k != q and k in S.desc(q) for q in IDS)]; REACH = S.reach(GR); PARTS = [({k} | S.old(k)) if GR[0] == 'v' else S.desc(k) for k in IDS]
@@ -51,7 +51,7 @@ def work(job):
             b = np.array(I[q]['b'], np.float32); near[:, j] = np.minimum(near[:, j], np.sqrt((np.maximum(np.maximum(b[:3] - P, P - b[3:]), 0) ** 2).sum(1)))
         prox[:, j] = np.minimum(.3 * AREA[j] / (near[:, j] ** 2 + .02), 1) * (near[:, j] < REACH)
     dm = near.min(1); O = P + Nn * .0015; up = np.where(np.abs(Nn[:, 1:2]) < .9, np.array([[0, 1, 0]], np.float32), np.array([[1, 0, 0]], np.float32)); X = np.cross(up, Nn); X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-6); Y = np.cross(Nn, X); AO = np.zeros((m, K), np.float32); far = np.full(m, REACH, np.float32); rows = np.arange(m)
-    for h in HEMI: w, t = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI) / (1 + (t[k] / .35) ** 2)
+    for h in HEMI: w, t = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI) / (1 + (t[k] / .7) ** 2)
     DI = {c: np.zeros((m, K), np.float32) for c in 'ABLC'}; TO = {c: np.full(m, 1e-9, np.float32) for c in 'ABLC'}
     for c, p, dr, pw, cone in LT:
         v = np.array(p, np.float32) - O; r2 = (v * v).sum(1); r = np.sqrt(r2); v /= r[:, None]; ca = -(v @ np.array(dr, np.float32) / np.linalg.norm(dr)); e = pw * np.maximum((v * Nn).sum(1), 0) * (np.maximum(ca, 0) if not cone else (ca > cone)) / (r2 + .01); k = np.nonzero((e > .004) & (r < 9 + 20 * (c == 'C')))[0]

@@ -11,9 +11,10 @@ sys.path.insert(0, 'tools'); from states import States, Geo
 KEY, SRC, LM = sys.argv[1:4]; CH = 1 if KEY == 'S' else 3; T = 16; t0 = time.time(); Image.MAX_IMAGE_PIXELS = None; REP = open(f'out/rep_{KEY}.txt', 'w', encoding='utf8') if os.makedirs('out', exist_ok=True) is None else None
 def log(*a): s = f'{time.time()-t0:.0f} с ' + ' '.join(map(str, a)); print(s, flush=True); REP.write(s + '\n'); REP.flush()
 S = States(); I = S.I; ss = lambda v: (lambda u: u * u * (3 - 2 * u))(np.clip(v, 0, 1)); have = lambda st, a: os.path.exists(f'{SRC}/E_{st}@{a}_{KEY}.npz')
-ALIAS = {'b0': ('g0', 'g3', 'g4'), 'b0_b1': ('g0', 'g3', 'g4', 'b1'), 'b0_b2': ('g0', 'g3', 'g4', 'b2'), 'b9': ('g0', 'g3', 'g4', 'b1', 'b2'), 'm9': ('s0', 's1', 's2'), 'i9': ('i0', 'i1', 'i2')}
-ONE = ['g0', 'g3', 'g4', 'b1', 'b2', 's0', 's1', 's2', 's3', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
-parts = lambda st: ALIAS.get(st) or tuple(st.split('_')); LIST = [q for q in open('combo/list.txt').read().split()] + ['b0', 'm9', 'i9', 'i0_i1', 'i0_i2', 'i1_i2']; MULTI = sorted({q for q in LIST if len(parts(q)) > 1}, key=lambda q: (len(parts(q)), q))
+ALIAS = {'b0': ('g0', 'g3', 'g4'), 'b0_b1': ('g0', 'g3', 'g4', 'b1'), 'b0_b2': ('g0', 'g3', 'g4', 'b2'), 'b0_d0': ('g0', 'g3', 'g4', 'd0'), 'b9': ('g0', 'g3', 'g4', 'b1', 'b2'), 'm9': ('s0', 's1', 's2'), 'i9': ('i0', 'i1', 'i2')}
+ONE = ['g0', 'g3', 'g4', 'd0', 'b1', 'b2', 's0', 's1', 's2', 's3', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
+parts = lambda st: ALIAS.get(st) or tuple(st.split('_')); LIST = [q for q in open('combo/list.txt').read().split()] + ['b0', 'm9', 'i9', 'i0_i1', 'i0_i2', 'i1_i2']; MULTI = sorted({q for q in LIST if len(parts(q)) > 1}, key=lambda q: (len(parts(q)) + (q == 'b0_d0') * .5, 'b1' in parts(q), q))  # d0 — диван без тумбы с лентой: считается раньше b1, где лента уже ушла
+TV_ = KEY == 'L'
 REF = lambda st: 'open' if st[0] == 'i' else 'v' + st[1] if st[0] == 'x' else 'base'
 def kin(k):  # вещь и всё, на чём она стоит
     o = []
@@ -81,12 +82,12 @@ class Atlas:
     def leds2(s):  # ковры и предметы на замену: сколько света приходит на них от каждой ленты, видно по расчётам без вещи-носителя
         if KEY != 'L' or s.a != 2: return
         ALT = s.addm['va'] | s.addm['vb'] | s.addm['vc']; RM = s.at2(s.rm)
-        for k, src in {'tvs': ['va_b1', 'vb_b1', 'vc_b1'], 'bar': ['b2', 'va_b2', 'vb_b2'], 'ward': ['b2', 'va_b2', 'vb_b2', 'vc_b2'], 'key': ['s1']}.items():
+        for k, src in {'tvs': ['va_b1', 'b1', 'vb_b1', 'vc_b1'], 'bar': ['b2', 'va_b2', 'vb_b2'], 'ward': ['b2', 'va_b2', 'vb_b2', 'vc_b2'], 'key': ['s1']}.items():
             zone = s.full & (RM == room(k)); v = np.zeros((s.R, s.R), np.float32); got = np.zeros((s.R, s.R), bool)
             for st in src:
-                rf = parts(st)[0] if st[0] == 'v' else 'base'
+                rf = {'b1': 'd0', 'vb_b1': 'vb_d0', 'vc_b1': 'vc_d0'}.get(st) or (parts(st)[0] if st[0] == 'v' else 'base')
                 if not have(st, 2) or not have(rf, 2) or k not in S.gone(st) or any(I[q].get('alt') == k for q in S.add(st)): log('нет', k, st); continue
-                cE, mE, eE = s.load(st); cB, mB, _ = s.load(rf); z = zone & mE & mB & eE & (s.addm[rf] | (~ALT & (st == 'va_b1')) if rf != 'base' else ~ALT); v[z] = np.minimum(cE[..., 1] - cB[..., 1], 0)[z]; got |= z
+                cE, mE, eE = s.load(st); cB, mB, _ = s.load(rf); z = zone & mE & mB & eE & ~got & (s.addm[rf[:2]] | (~ALT & (st == 'va_b1')) if rf[0] == 'v' else ~ALT); v[z] = np.minimum(cE[..., 1] - cB[..., 1], 0)[z]; got |= z
             if not got.any(): continue
             v = s.grow(v, got, zone & ~ALT); h = got & ALT; v = np.where(zone & ALT & ~got, v[h].mean() if h.any() else 0, v); D = np.zeros((s.R, s.R, CH), np.float32); D[..., 1] = v; log(k, 'на коврах и заменах', round(float(v[zone].mean()), 1)); s.unit('led-' + k, D, ('^' + k,))
     def leds3(s):  # обе ленты гостиной сразу
@@ -190,6 +191,7 @@ class Atlas:
             L = []
             for g, c in zip(gs, row): L += [GI[g][c]] if c < 256 and c < len(GI[g]) else [GI[g][x] for x in ((c - 65536) >> 8, (c - 65536) & 255) if x < len(GI[g])] if 65536 <= c < 200000 else list(SP[g][c - 200000]) if c >= 200000 else [None]
             if gs == ('n',) and L[0]: L = L[0]
+            if TV_ and 'b1' in gs and None not in L and L and 'tvs' in okk.get('b1', ()) and not {'tvs', '^tvs'} & set(L): L = [*L, '^tvs']
             good[i] = None not in L and len(L) > 0 and not any(q_ in L for k in L if '~' not in k for q_ in kin(k)[1:]); lists.append(tuple(sorted(set(L))) if good[i] else None)
         P = P * good[inv]; o = np.argsort(-P, 1)[:, :2]; p = np.take_along_axis(P, o, 1); c = np.take_along_axis(inv, o, 1)
         w = p[:, 0] / np.maximum(p.sum(1), 1e-9); dead = p[:, 0] <= 1e-4; c0 = np.where(dead, -1, c[:, 0]); c1 = np.where(dead | (p[:, 1] <= 1e-3), -1, c[:, 1]); w = np.where(c1 < 0, 1., w); f = s.cut(s.edge(gs, okk), t, 8).reshape(-1); rm = s.rooms('_'.join(gs) if st is None else st); lone = np.full(len(f), -1)
@@ -205,7 +207,7 @@ class Atlas:
         if not len(k): log(st, s.a, 'пусто'); return
         s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
     def total(s, st, skip=()):  # что соберётся в телефоне из уже готовых поправок
-        W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) if st != 'n' else None
+        W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) | ({'d0'} if 'b1' in parts(st) else set()) if st != 'n' else None
         for u, q in s.U.items():
             if u in skip or (P is not None and u[:3] != 'led' and not set(parts(u)) <= P): continue
             f = np.kron(s.share(u, W), np.ones((1, 2, 2), np.float32))[..., None]
@@ -215,12 +217,17 @@ class Atlas:
         s.leds(); s.leds2()
         for g in ONE:
             if not have(g, s.a) or not os.path.exists(f'{SRC}/O_{g}@{s.a}.npz'): continue
-            D, m = s.diff(g, False); r = S.reach(g); D[m, :CH] -= s.total(g)[m, :CH] if KEY == 'L' and s.a == 2 else 0; d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); f = s.at2(f.astype(np.float32))[..., None]
-            for k in (k for k in s.LAMP if KEY == 'L' and k in GI[g]): F = D[..., :CH] * (1 - f) * (s.at2(s.rm) == room(k))[..., None]; s.calm(F, .9); s.unit(f'led-{k}-far', F, ('^' + k,))  # далеко от вещи чувствуется только её лента
+            if TV_ and REF(g) == 'base' and g[0] != 'v': D, m = s.diff(g, True); s.T_ = D[..., :CH].copy(); D[m] -= s.total(g)[m]; D *= ss((s.force(D, s.full & s.load(g)[2] & m) - .7) / 1.1)[..., None]
+            else: D, m = s.diff(g, False)
+            r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); f = s.at2(f.astype(np.float32))[..., None]
+            for r_ in range(5):  # далеко от вещи остаётся плавная разница: её лента и отражённый свет по всей комнате
+                c = [k for k in GI[g] if room(k) == r_] or (['bed'] if g == 'g0' and r_ in (1, 2) else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
+                if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdv' or TV_ and g == 'b1'): continue
+                k = lamp[0] if lamp else max(c, key=S.vol); F = D[..., :CH] * (1 - f) * (s.at2(s.rm) == r_)[..., None]; s.calm(F, .9); s.unit(f"led-{k.replace('~', 'v')}-far", F, (k if '~' in k else '^' + k,))
             D *= f; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.); s.check(g, 'после поправки', s.T_ - s.total(g)[..., :CH], m, g)
-        s.leds3()
         for st in MULTI:
             if not have(st, s.a) or any(p not in GI for p in parts(st)): continue
+            if st == 'b1_b2': s.leds3()
             D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
             if st in s.U: s.check(st, 'после поправки', D - s.total(st), m, st)
         if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
@@ -258,7 +265,7 @@ class Atlas:
             if not len(ix): continue
             L = [None if l is None else tuple('!' + k for k in l) if u[0] == 'x' and l[0][0] != '!' else l for l in L]; lim = 1. if len(parts(u)) == 1 else 1.2; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
             if a == 1: C = s.corr(16); er += v[..., CH:] * np.stack([C[y * T:y * T + T, xx * T:xx * T + T] for y, xx in zip(*np.divmod(t[ix], s.G))])
-            soft = ((er ** 2).mean((1, 2)).max(-1) < lim ** 2) & (np.abs(er).max((1, 2, 3)) < 4.5 * lim) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
+            soft = ((er ** 2).mean((1, 2)).max(-1) < lim ** 2) & (np.abs(er).max((1, 2, 3)) < 3. * lim) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
             for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c, L))]:
                 key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(np.round(w[ix] * 16) * 255 / 16).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes() + t[ix].tobytes())
                 if easy:

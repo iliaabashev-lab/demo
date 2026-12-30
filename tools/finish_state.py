@@ -45,8 +45,9 @@ def raster(q, R):
         c = ct[s:e]; t = np.repeat(np.arange(s, e), c)
         if not len(t): continue
         k = np.arange(len(t)) - np.repeat(np.concatenate([[0], np.cumsum(c)[:-1]]), c); w = sz[t, 0]; x = lo[t, 0] + k % w; y = lo[t, 1] + k // w; a, u, v = q[t, 0], q[t, 1] - q[t, 0], q[t, 2] - q[t, 0]; D = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]; D = np.where(abs(D) < 1e-9, 1e9, D); px, py = x + .5 - a[:, 0], y + .5 - a[:, 1]
-        B = (px * v[:, 1] - py * v[:, 0]) / D; C = (u[:, 0] * py - u[:, 1] * px) / D; z = (B >= -.6) & (C >= -.6) & (B + C <= 1.6) & (x >= 0) & (y >= 0) & (x < R) & (y < R); out.append((t[z], np.clip(B[z], 0, 1), np.clip(C[z], 0, 1), x[z], y[z]))
-    return [np.concatenate([o[i] for o in out]) for i in range(5)]
+        B = (px * v[:, 1] - py * v[:, 0]) / D; C = (u[:, 0] * py - u[:, 1] * px) / D; A_ = abs(D); m = np.minimum(np.minimum(B * A_ / np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6), C * A_ / np.maximum(np.hypot(u[:, 0], u[:, 1]), 1e-6)), (1 - B - C) * A_ / np.maximum(np.hypot(u[:, 0] - v[:, 0], u[:, 1] - v[:, 1]), 1e-6))  # расстояние до края в текселях
+        z = (m >= -.71) & (x >= 0) & (y >= 0) & (x < R) & (y < R); out.append((t[z], np.clip(B[z], 0, 1), np.clip(C[z], 0, 1), x[z], y[z], np.minimum(m[z], 0)))
+    o = [np.concatenate([o[i] for o in out]) for i in range(6)]; k = np.argsort(o[5], kind='stable'); return [v[k] for v in o[:5]]  # точка внутри треугольника важнее точки у края
 ss = lambda v: (lambda u: u * u * (3 - 2 * u))(np.clip(v, 0, 1))
 def patch(st):
     loadJ(); S = States(); G = Geo(S); ref = S.ref(st); ch = S.changed(st)
