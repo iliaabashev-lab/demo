@@ -248,6 +248,11 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy)+d;int S=int(s);vec3 i=texelFetch(w,p*
  ivec2 l=p%S,r=min(min(l,S-1-l),ivec2(3));vec3 c=F(p),a=vec3(0.),m=vec3(0.);
  for(int j=-r.y;j<=r.y;j++)for(int n=-r.x;n<=r.x;n++){vec3 v=F(p+ivec2(n,j)),z=(v-c)*110.,g=exp(-float(n*n+j*j)*.13-z*z);a+=v*g;m+=g;}
  O=vec4((a/m*255.-128.)*(2./255.)*k,0.);}`;
+// Доли ламп: где после перестановки стало заметно светлее, место открылось, и свет там делится между лампами как в пустой квартире
+export const MIXV = `precision highp float;in vec3 position;in vec4 c;in vec2 e;uniform vec2 dst;uniform float s;flat out ivec2 d,h;void main(){d=ivec2((c.zw-c.xy)*s);h=ivec2((e-c.xy)*s);gl_Position=vec4((c.xy+position.xy)*s/dst*2.-1.,0.,1.);}`;
+export const MIXF = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d,h;out vec4 O;uniform sampler2D o,c,f0,f1;uniform float m;
+void main(){vec2 p=floor(gl_FragCoord.xy);float v=0.;for(int j=0;j<2;j++)for(int i=0;i<2;i++){vec2 q=p+vec2(i,j)*.5+.25;v+=texelFetch(c,ivec2((q+vec2(h))*m),0).g-texelFetch(o,ivec2((q+vec2(d))*m),0).g;}
+ ivec2 i=ivec2(p);O=mix(texelFetch(f0,i,0),texelFetch(f1,i,0),smoothstep(2.,12.,v*63.75));}`;
 // Плитки в листе соседствуют не так, как в атласе: окно симметрично сжимается у края плитки, поэтому перепад яркости не сдвигается
 export const TSMOOTH = `precision highp float;precision highp int;precision highp sampler2D;out vec4 O;uniform sampler2D t;uniform int s;
 void main(){ivec2 p=ivec2(gl_FragCoord.xy),l=p%s,r=min(min(l,s-1-l),ivec2(4));vec3 c=texelFetch(t,p,0).rgb,a=vec3(0.),w=vec3(0.);
