@@ -23,6 +23,7 @@ jobs:
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           set -E; exec 3>&1; exec > /tmp/log.txt 2>&1; trap 'c="$BASH_COMMAND"; exec >&3 2>&1; echo "::error::$c ~ $(tail -c 2500 /tmp/log.txt | tr "\n" "~")"' ERR; du -sh p; df -h . | tail -1
+          RE=$(python3 -c "import json;print(json.load(open('/tmp/cfg/fin/pair.json')).get('reuse',''))"); for K in A S B L C; do if [ ! -f p/pt_$K.json ]; then gh run download $RE -R $GITHUB_REPOSITORY -n P-$K -D p; fi; done
           git config user.name kv && git config user.email kv@localhost; mkdir -p /tmp/rep && cp p/rep_*.txt /tmp/rep/; mv p/err_*.jpg /tmp/rep/ || true; mv kvb/kv-src /tmp/kv-src; rm -rf kvb; mv p /tmp/p
           if [ "${{ steps.q.outputs.site }}" = 1 ]; then
             L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_L_*.webp $L/; find /tmp/p -name 'p_*' -exec mv -t $L {} +

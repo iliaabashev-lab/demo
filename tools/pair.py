@@ -131,18 +131,44 @@ class Atlas:
     def force(s, q, k):
         w = np.maximum(blur(k.astype(np.float32), 3.), 1e-3); w1 = np.maximum(blur(k.astype(np.float32), 1.5), 1e-3); f = lambda v: np.maximum(np.abs(blur(v * k, 3.)) / w, .45 * blur(np.abs(v) * k, 1.5) / w1)
         return f(q[..., 0]) if CH == 1 else np.maximum(f(q[..., 1]), .4 * np.maximum(f(q[..., 0]), f(q[..., 2])))
+    def hidden(s, cE, cB, m):  # места, закрытые вплотную и до, и после (стена за телевизором, когда убрали тумбу): там почти темно, разница — один шум
+        if KEY == 'S': return np.zeros_like(m)
+        b = lambda v, k: blur(v * k, 2.) / np.maximum(blur(k.astype(np.float32), 2.), 1e-3)
+        if not hasattr(s, 'RF'):  # самый светлый вариант каждой точки: так она выглядит, когда её открыли
+            s.RF = np.full((s.R, s.R), -999., np.float32); keep = getattr(s, 'last', None)
+            for q in ['base', 'open', *ONE, 'n', 'b9', 'm9', 'b0', 'i9']:
+                if have(q, s.a): v, mq, eq = s.read(q); k = mq & eq; s.RF = np.maximum(s.RF, np.where(k, b(np.nan_to_num(v[..., 1]), k), -999.)); del v
+            if keep: s.last = keep
+        vb, bb = b(cE[..., 1], m), b(cB[..., 1], m); return m & (s.RF - np.maximum(vb, bb) > 45) & (vb - bb < .35 * (s.RF - bb))
     # насколько состояние отличается от готовой карты; последний слой — где итог должен совпасть с расчётом точно
     def diff(s, st, many):
-        cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB - (dm := s.dim(st) if KEY == 'L' and s.a == 1 and not many and s.lost(st) else 0), 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); seen = m & eE
+        cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB - (dm := s.dim(st) if KEY == 'L' and s.a == 1 and not many and s.lost(st) else 0), 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); hid = s.hidden(np.nan_to_num(cE), np.nan_to_num(cB), m); s.hd = st, hid; seen = m & eE & ~hid
         g = 1 if many else ss((s.force(c, seen) - .7) / 1.1); am = blur(amp * seen, 2.) / np.maximum(blur(seen.astype(np.float32), 2.), 1e-3); z = ss((am - 2) / 4); op = cv2.dilate((seen & ~eB).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; op &= seen; soft = np.maximum(blur(op.astype(np.float32), 1.5), op); z = np.maximum(z, soft); g = np.maximum(g, soft) * np.ones_like(soft)
         if KEY == 'S': g = np.maximum(g * (cv2.dilate(amp * seen, np.ones((5, 5), np.uint8)) > 3), op)
         if s.a == 2 and REF(st) == 'open' or s.a == 2 and st[0] == 'x': z = np.where(op, 1, z * 0) if st[0] == 'x' else z
         if not many: s.T_ = c + dm + (cB - s.new) * z[..., None]
-        D = np.zeros((s.R, s.R, CH + 1), np.float32); D[..., :CH] = c * g[..., None] + (cB - s.new) * z[..., None]; D[..., CH] = z; D[~seen] = 0; U = m & ~eE; D = s.fill(D, U, seen); return D, m
-    def fade(s, st, m):  # сочетание посчитано только рядом с вещами: к краю поправка плавно сходит на нет
-        no = s.full & ~m; R2 = s.R // 2; w = np.ones((s.R, s.R), np.float32)
-        if no.any(): d, (iy, ix) = distance_transform_edt(~no[::2, ::2], return_indices=True); l = s.lab[::2, ::2]; far = np.where(l[iy, ix] == l, d * 2, 99); w = s.at2(ss((far - 2) / 34).astype(np.float32))
-        return w
+        D = np.zeros((s.R, s.R, CH + 1), np.float32); D[..., :CH] = c * g[..., None] + (cB - s.new) * z[..., None]; D[..., CH] = z; D[~seen] = 0; U = m & ~seen; D = s.fill(D, U, seen); return D, m
+    def fade(s, q, m):  # посчитано только рядом с вещами: дальше по той же стене поправка продолжается и плавно сходит на нет, без границы на диагонали треугольника
+        q[~m] = 0; no = s.full & ~m; H = s.R // 8; n4 = no.reshape(H, 8, H, 8).mean((1, 3)); h4 = (m & s.full).reshape(H, 8, H, 8).mean((1, 3)); l = s.q4.reshape(H, 2, H, 2).max((1, 3))
+        if not no.any(): return q
+        V = np.stack([cv2.resize(np.ascontiguousarray(q[..., c]), (H, H), interpolation=cv2.INTER_AREA) for c in range(q.shape[2])], -1) / np.maximum(h4, 1e-3)[..., None]; have = h4 >= .2; need = (n4 > .1) & ~have & (l > 0)
+        if not np.abs(V[have]).max(initial=0) > 1: return q
+        V[~have] = 0; d = np.where(have, 0, 999.).astype(np.float32); got = have.copy(); SH = [((slice(1, None), slice(None)), (slice(None, -1), slice(None))), ((slice(None, -1), slice(None)), (slice(1, None), slice(None))), ((slice(None), slice(1, None)), (slice(None), slice(None, -1))), ((slice(None), slice(None, -1)), (slice(None), slice(1, None)))]
+        for k in range(1, 41):  # волна от края посчитанного, только внутри своего куска
+            S_ = np.zeros_like(V); W_ = np.zeros((H, H), np.float32)
+            for a, b in SH: z = got[b] & (l[a] == l[b]); S_[a] += V[b] * z[..., None]; W_[a] += z
+            new = need & ~got & (W_ > 0)
+            if not new.any(): break
+            V[new] = S_[new] / W_[new][:, None]; d[new] = k; got |= new
+        ext = got & ~have
+        if not ext.any(): return q
+        for _ in range(30):
+            S_ = V.copy(); W_ = np.ones((H, H), np.float32)
+            for a, b in SH: z = got[b] & (l[a] == l[b]); S_[a] += V[b] * z[..., None]; W_[a] += z
+            V[ext] = (S_ / W_[..., None])[ext]
+        V *= (1 - ss(d / 40))[..., None]; w = got.astype(np.float32); up = lambda v: cv2.resize(v, (s.R, s.R), interpolation=cv2.INTER_LINEAR); wn = up(w); z = no & np.kron(ext | have, np.ones((8, 8), bool)) & (wn > .05)
+        for c in range(q.shape[2]): f = up(np.ascontiguousarray(V[..., c] * w)) / np.maximum(wn, 1e-3); q[..., c][z] = f[z]
+        return q
     def own(s, g):
         if g not in s.O:
             z = np.load(f'{SRC}/O_{g}@{s.a}.npz'); W = np.full((s.N * s.N, 4), 255, np.uint8); W[:, 3] = 0; W[z['c']] = z[KEY]; d = np.full(s.N * s.N, 255, np.uint8); d[z['c']] = z['d']; no = W[:, 0].reshape(s.N, s.N) == 255; on = np.zeros(s.N * s.N, bool); on[z['c']] = True
@@ -167,10 +193,10 @@ class Atlas:
         return ix.reshape(s.N, s.N), o
     def rooms(s, st):  # крупные вещи и полные наборы: свет, который меняется во всей комнате, включается, когда из неё убрано всё перечисленное
         gs = parts(st)
-        if any(g[0] == 'v' for g in gs): return s.selves(st)
-        if st == 'n' or not (st in ALIAS or all(g[0] in 'gb' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
+        if s.a == 2 and any(g[0] == 'v' for g in gs): return s.selves(st)
+        if st == 'n' or not (st in ALIAS or all(g[0] in 'gbdv' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
         W = sorted(wants(st)); o = []
-        for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple('^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else tuple('^' + k for k in W) if st in ALIAS else None)
+        for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple(k if '~' in k else '^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else tuple('^' + k for k in W) if st in ALIAS else None)
         return s.own('n')[0][..., 0], o
     # чьё сочетание отвечает за клетку: две самые вероятные комбинации вещей и доля первой
     def spare(s, g, okk): return [tuple('^' + k if '~' not in k else k for k in sorted(okk[g]) if room(k) == r_) for r_ in range(5)] if g != 'n' else [()] * 5
@@ -220,21 +246,22 @@ class Atlas:
             if TV_ and REF(g) == 'base' and g[0] != 'v': D, m = s.diff(g, True); s.T_ = D[..., :CH].copy(); D[m] -= s.total(g)[m]; D *= ss((s.force(D, s.full & s.load(g)[2] & m) - .7) / 1.1)[..., None]
             else: D, m = s.diff(g, False)
             r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); f = s.at2(f.astype(np.float32))[..., None]
+            own_ = {room(k) for k in GI[g]}; RT = s.at2(s.rm); f = f * (~np.isin(RT, [r_ for r_ in range(5) if r_ not in own_]))[..., None] if g[0] in 'gbdv' and KEY != 'S' else f; far = s.fade(D[..., :CH] * (1 - f), m) if KEY != 'S' else 0
             for r_ in range(5):  # далеко от вещи остаётся плавная разница: её лента и отражённый свет по всей комнате
-                c = [k for k in GI[g] if room(k) == r_] or (['bed'] if g == 'g0' and r_ in (1, 2) else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
+                c = [k for k in GI[g] if room(k) == r_] or ([{'g0': 'table' if r_ == 4 else 'bed', 'g3': 'stool0', 'g4': 'stool1', 'b1': 'sofa', 'd0': 'sofa', 'b2': 'bar'}.get(g) or max(GI[g], key=S.vol)] if g[0] in 'gbdv' else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
                 if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdv' or TV_ and g == 'b1'): continue
-                k = lamp[0] if lamp else max(c, key=S.vol); F = D[..., :CH] * (1 - f) * (s.at2(s.rm) == r_)[..., None]; s.calm(F, .9); s.unit(f"led-{k.replace('~', 'v')}-far", F, (k if '~' in k else '^' + k,))
+                k = lamp[0] if lamp else max(c, key=S.vol); F = far * (RT == r_)[..., None]; s.calm(F, .9); s.unit(f"led-{g}{k.replace('~', 'v')}{RN[r_]}-far", F, (k if '~' in k else '^' + k,))
             D *= f; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.); s.check(g, 'после поправки', s.T_ - s.total(g)[..., :CH], m, g)
         for st in MULTI:
             if not have(st, s.a) or any(p not in GI for p in parts(st)): continue
             if st == 'b1_b2': s.leds3()
-            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
+            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q = s.fade(q, m); am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
             if st in s.U: s.check(st, 'после поправки', D - s.total(st), m, st)
         if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
         for u in list(s.U): s.save(u)
         log('плавных плиток', s.cnt[0], 'из', s.cnt[1])
     def check(s, st, what, q, m, name):
-        e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}'); s.where(st, q, e) if what[0] == 'п' and (v > 8).mean() > .012 else 0
+        e = s.load(st)[2] & m; e = e & ~s.hd[1] if s.hd[0] == st else e; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}'); s.where(st, q, e) if what[0] == 'п' and (v > 8).mean() > .012 else 0
     def where(s, st, q, e):  # у каких вещей поправка не дотянула и насколько там светло
         v = np.abs(q[..., 0 if CH == 1 else 1]); E = s.load(st)[0][..., 0 if CH == 1 else 1]; bad = e & (v > 8); o = []
         if s.a == 2: Z = [(GI[g][j], s.selfid[g] == j) for g in s.selfid for j in range(len(GI[g]))]
@@ -263,7 +290,7 @@ class Atlas:
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
-            L = [None if l is None else tuple('!' + k for k in l) if u[0] == 'x' and l[0][0] != '!' else l for l in L]; lim = 1. if len(parts(u)) == 1 else 1.2; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
+            L = [None if l is None else tuple('!' + k for k in l) if u[0] == 'x' and l[0][0] != '!' else l for l in L]; lim = .6 if len(parts(u)) == 1 else .75; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
             if a == 1: C = s.corr(16); er += v[..., CH:] * np.stack([C[y * T:y * T + T, xx * T:xx * T + T] for y, xx in zip(*np.divmod(t[ix], s.G))])
             soft = ((er ** 2).mean((1, 2)).max(-1) < lim ** 2) & (np.abs(er).max((1, 2, 3)) < 3. * lim) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
             for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c, L))]:
