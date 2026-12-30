@@ -239,12 +239,15 @@ export const TILE = `precision highp float;precision highp sampler2D;flat in ive
 // Перестановка: разница света в плитках прибавляется к карте или вычитается. w — чья это тень (две ближайшие вещи и доля первой), al — кого убрали теперь и кого до этого
 export const PATCHV = `precision highp float;in vec3 position;in vec4 c;uniform vec2 dst;uniform float s;flat out ivec2 d;void main(){d=ivec2((c.zw-c.xy)*s);gl_Position=vec4((c.xy+position.xy)*s/dst*2.-1.,0.,1.);}`;
 export const BLIT = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D t;void main(){O=max(texelFetch(t,ivec2(gl_FragCoord.xy)+d,0),0.);}`;
-export const PATCH = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D e,w,al;uniform float s;
+export const PATCH = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D e,w,al;uniform float s,q;
+// q: плавная поправка хранится сеткой 8×8 на плитку и растягивается до размера карты
+vec3 F(ivec2 p){return texelFetch(e,p,0).rgb;}
 void main(){ivec2 p=ivec2(gl_FragCoord.xy)+d;int S=int(s);vec3 i=texelFetch(w,p*8/S,0).rgb*255.+.5;O=vec4(0.);
  float k=mix(texelFetch(al,ivec2(int(i.g),0),0).r,texelFetch(al,ivec2(int(i.r),0),0).r,floor(i.b)/255.);if(k<.003)return;
- ivec2 l=p%S,r=min(min(l,S-1-l),ivec2(3));vec3 c=texelFetch(e,p,0).rgb,a=vec3(0.),q=vec3(0.);
- for(int j=-r.y;j<=r.y;j++)for(int n=-r.x;n<=r.x;n++){vec3 v=texelFetch(e,p+ivec2(n,j),0).rgb,z=(v-c)*110.,g=exp(-float(n*n+j*j)*.13-z*z);a+=v*g;q+=g;}
- O=vec4((a/q*255.-128.)*(2./255.)*k,0.);}`;
+ if(q>.5){vec2 f=clamp((vec2(p%S)+.5)*8./s-.5,0.,7.);ivec2 b=ivec2(f),o=p/S*8+b,n=p/S*8+min(b+1,7);vec2 h=f-vec2(b);vec3 v=mix(mix(F(o),F(ivec2(n.x,o.y)),h.x),mix(F(ivec2(o.x,n.y)),F(n),h.x),h.y);O=vec4((v*255.-128.)*(.5/255.)*k,0.);return;}
+ ivec2 l=p%S,r=min(min(l,S-1-l),ivec2(3));vec3 c=F(p),a=vec3(0.),m=vec3(0.);
+ for(int j=-r.y;j<=r.y;j++)for(int n=-r.x;n<=r.x;n++){vec3 v=F(p+ivec2(n,j)),z=(v-c)*110.,g=exp(-float(n*n+j*j)*.13-z*z);a+=v*g;m+=g;}
+ O=vec4((a/m*255.-128.)*(2./255.)*k,0.);}`;
 // Плитки в листе соседствуют не так, как в атласе: окно симметрично сжимается у края плитки, поэтому перепад яркости не сдвигается
 export const TSMOOTH = `precision highp float;precision highp int;precision highp sampler2D;out vec4 O;uniform sampler2D t;uniform int s;
 void main(){ivec2 p=ivec2(gl_FragCoord.xy),l=p%s,r=min(min(l,s-1-l),ivec2(4));vec3 c=texelFetch(t,p,0).rgb,a=vec3(0.),w=vec3(0.);

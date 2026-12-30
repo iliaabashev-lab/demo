@@ -8,7 +8,7 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
   let PT = null, tb = null, busy = false, again = false, ov = null, fails = 0, tick = 0; const scene = new THREE.Scene(), cam = new THREE.Camera(), AL = new Float32Array(512), alpha = new THREE.DataTexture(AL, 256, 1, THREE.RGFormat, THREE.FloatType);
   const near = (t) => { t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.NearestFilter; t.flipY = false; t.needsUpdate = true; return t; }; near(alpha);
   const mat = (f, uniforms, o = {}) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: SH.PATCHV, fragmentShader: f, depthTest: false, depthWrite: false, uniforms: { s: { value: 16 }, dst: { value: new THREE.Vector2() }, ...uniforms }, ...o });
-  const M = mat(SH.PATCH, { e: { value: null }, w: { value: null }, al: { value: alpha } }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation }), CP = mat(SH.BLIT, { t: { value: null } }), mesh = new THREE.Mesh(new THREE.BufferGeometry(), M); mesh.frustumCulled = false; scene.add(mesh);
+  const M = mat(SH.PATCH, { e: { value: null }, w: { value: null }, al: { value: alpha }, q: { value: 0 } }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation }), CP = mat(SH.BLIT, { t: { value: null } }), mesh = new THREE.Mesh(new THREE.BufferGeometry(), M); mesh.frustumCulled = false; scene.add(mesh);
   // насколько вещь отсутствует: ушла вместе с опорой — тень опоры уже учтена, заменена — за неё отвечает заплатка замены
   const m = () => ov || mod(), up = (id) => { for (let p = items[id]?.par; p; p = items[p]?.par) if (m().off[p] || (m().alt[p] && !items[p + '~' + m().alt[p]]?.over)) return p; return null; };
   // «^вещь» — условие для всей комнаты: вещь убрана сама или вместе с опорой
@@ -22,7 +22,7 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
   const sheets = new Map(), LIMIT = (small ? 40 : 160) * 1e6;
   const sheet = (key, w) => {
     const n = key + w; let q = sheets.get(n); if (q) { q.at = ++tick; return q; } const [st, a] = key.split('@'); q = { at: ++tick, size: 0, t: null }; sheets.set(n, q);
-    q.p = get(`p_${st}_${a}_${w || (a[0] === '1' ? LRT.A.width : 2048)}.webp`, null, PT[key].h).then((f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
+    q.p = get(`p_${st}_${a}_${w || (PT[key].q ? 8 : a[0] === '1' ? LRT.A.width : 2048)}.webp`, null, PT[key].h).then((f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
   };
   const trim = () => { let sum = 0; for (const [n, q] of [...sheets].sort((x, y) => y[1].at - x[1].at)) if ((sum += q.size) > LIMIT && q.t) { q.t.dispose(); sheets.delete(n); } };
   // Исходные плитки откладываются перед первой правкой. Свет всегда складывается от них заново: если прибавлять и вычитать прямо в карте,
@@ -48,7 +48,7 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
       for (const n in load) copy(load[n], S.p[n], H);
       for (const key of on) {
         const P = PT[key], I = at(key), L = []; part.forEach(([t], i) => { const q = I.get(t); if (q !== undefined) L.push([...xy(i, HC), ...xy(q, P.cols)]); }); if (!L.length) continue;
-        const U = M.uniforms; AL.fill(0); vec(P).forEach((q, n) => { AL[n * 2] = q; }); alpha.needsUpdate = true; U.e.value = sheet(key, '').t; U.w.value = sheet(key, 'W').t; draw(L, H, M);
+        const U = M.uniforms; AL.fill(0); vec(P).forEach((q, n) => { AL[n * 2] = q; }); alpha.needsUpdate = true; U.q.value = P.q || 0; U.e.value = sheet(key, '').t; U.w.value = sheet(key, 'W').t; draw(L, H, M);
       }
       put.forEach((L, w) => { if (L.length) copy(L, H, from[w]); });
     }
