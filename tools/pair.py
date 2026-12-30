@@ -1,7 +1,7 @@
 # Сведение света после перестановки: из честных карт каждого состояния (exact.py) в поправки, которые складываются в телефоне.
 # Поправка сочетания — то, чего не хватает сумме поправок его частей, поэтому для каждого посчитанного состояния итог совпадает с расчётом.
 # python tools/pair.py <карта A|S|B|L|C> <папка E и O> <карты сайта> → out/p_*.webp, out/pt_<карта>.json, out/rep_<карта>.txt
-import cv2, sys, os, json, re, time, hashlib, itertools, numpy as np
+import cv2, sys, os, io, json, re, time, hashlib, itertools, numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw
 from scipy.ndimage import label, distance_transform_edt, find_objects
@@ -66,14 +66,21 @@ class Atlas:
             f = cv2.resize(np.asarray(Image.open(f'{LM}/fr_L_2048.webp').convert('RGB')), (s.R, s.R), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255; s.room_ = s.at2(np.asarray(im)); s.fr = np.stack([np.maximum(1 - f[..., 0] - f[..., 1], 0), f[..., 0], f[..., 1]], -1)
         o = np.ones((s.R, s.R), np.float32)
         for z, g in s.lost(st): k = s.room_ == s.zn.index(z); o[k] -= s.fr[..., g][k]
-        return np.maximum(o, .03)
+        return np.maximum(o, .01)
     def load(s, st):
         if getattr(s, 'last', ('',))[0] != st: s.last = st, s.load_(st)
         v, m, e = s.last[1]; return v.copy(), m, e
-    def load_(s, st):
-        v, m, e = s.read(st)
-        if KEY == 'L' and s.a == 1 and s.lost(st): j = json.load(open(f'{LM}/L.json')); l = np.expm1(np.maximum(v[..., 1], 0) / 255 * j['K']) * j['eps'] / s.left(st); v[..., 1] = np.log1p(np.minimum(l, j['max']) / j['eps']) / j['K'] * 255
-        return v, m, e
+    def load_(s, st): return s.read(st)
+    def dim(s, st):  # на сколько темнеет готовая карта, когда вещь уносит с собой свою ленту
+        j = json.load(open(f'{LM}/L.json')); g = np.maximum(s.new[..., 1], 0); l = np.expm1(g / 255 * j['K']) * (s.left(st) if isinstance(st, str) else st); o = np.zeros_like(s.new); o[..., 1] = np.where(s.full, np.log1p(l) / j['K'] * 255 - g, 0); return o  # крайние каналы — оттенок, их не гасим
+    def leds(s):  # пары лент одной комнаты: вместе темнеет не так, как по одной
+        if KEY != 'L' or s.a != 1: return
+        s.left('base'); one = {}
+        def put(n, D, L): D = np.concatenate([D, np.zeros((s.R, s.R, 1), np.float32)], -1); s.pads(D); t = s.tiles(D, .8); log(n, 'плиток', len(t)); s.U[n] = dict(t=t, x=s.cut(D, t).astype(np.float16), c=np.zeros((len(t), 8, 8, 2), np.int32), w=np.ones((len(t), 8, 8), np.float32), L=[L]) if len(t) else None; s.U = {k: v for k, v in s.U.items() if v}
+        def rest(ks): o = np.ones((s.R, s.R), np.float32); [o.__setitem__(m_, o[m_] - s.fr[..., g][m_]) for z, g in ks for m_ in [s.room_ == s.zn.index(z)]]; return np.maximum(o, .01)
+        for k, zg in s.LAMP.items(): one[k] = s.dim(rest([zg])); put('led-' + k, one[k], ('^' + k,))
+        for a, b in itertools.combinations(s.LAMP, 2):
+            if s.LAMP[a][0] == s.LAMP[b][0]: put(f'led-{a}-{b}', s.dim(rest([s.LAMP[a], s.LAMP[b]])) - one[a] - one[b], tuple(sorted(('^' + a, '^' + b))))
     def read(s, st):
         z = np.load(f'{SRC}/E_{st}@{s.a}_{KEY}.npz'); R = s.R; i = z['i']; v = np.zeros((R * R, CH), np.float32); v[i] = z['v'].astype(np.float32) / 16; m = np.zeros(R * R, bool); m[i] = True; e = np.zeros(R * R, bool); e[i] = np.unpackbits(z['s'])[:len(i)] > 0; return v.reshape(R, R, CH), m.reshape(R, R), e.reshape(R, R)
     def base(s, st):
@@ -105,7 +112,7 @@ class Atlas:
         return f(q[..., 0]) if CH == 1 else np.maximum(f(q[..., 1]), .4 * np.maximum(f(q[..., 0]), f(q[..., 2])))
     # насколько состояние отличается от готовой карты; последний слой — где итог должен совпасть с расчётом точно
     def diff(s, st, many):
-        cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB, 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); seen = m & eE
+        cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB - (s.dim(st) if KEY == 'L' and s.a == 1 and not many and s.lost(st) else 0), 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); seen = m & eE
         g = 1 if many else ss((s.force(c, seen) - .7) / 1.1); am = blur(amp * seen, 2.) / np.maximum(blur(seen.astype(np.float32), 2.), 1e-3); z = ss((am - 2) / 4); op = cv2.dilate((seen & ~eB).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; op &= seen; soft = np.maximum(blur(op.astype(np.float32), 1.5), op); z = np.maximum(z, soft); g = np.maximum(g, soft) * np.ones_like(soft)
         if KEY == 'S': g = np.maximum(g * (cv2.dilate(amp * seen, np.ones((5, 5), np.uint8)) > 3), op)
         if s.a == 2 and REF(st) == 'open' or s.a == 2 and st[0] == 'x': z = np.where(op, 1, z * 0) if st[0] == 'x' else z
@@ -178,11 +185,12 @@ class Atlas:
     def total(s, st, skip=()):  # что соберётся в телефоне из уже готовых поправок
         W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) if st != 'n' else None
         for u, q in s.U.items():
-            if u in skip or (P is not None and not set(parts(u)) <= P): continue
+            if u in skip or (P is not None and u[:3] != 'led' and not set(parts(u)) <= P): continue
             f = np.kron(s.share(u, W), np.ones((1, 2, 2), np.float32))[..., None]
             for i in np.nonzero(f.reshape(len(f), -1).max(1) > 0)[0]: y, x = divmod(int(q['t'][i]), s.G); X[y * T:y * T + T, x * T:x * T + T] += q['x'][i] * f[i]
         return X
     def run(s):
+        s.leds()
         for g in ONE:
             if not have(g, s.a) or not os.path.exists(f'{SRC}/O_{g}@{s.a}.npz'): continue
             D, m = s.diff(g, False); r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); D *= s.at2(f.astype(np.float32))[..., None]; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.)
@@ -210,33 +218,39 @@ class Atlas:
     def save(s, u):
         q = s.U[u]; t, x, c, w, L = (q[k] for k in ('t', 'x', 'c', 'w', 'L')); x = x.astype(np.float32); a = s.a; nm = u.replace('_', '')
         if a == 1 and len(t) > 300:  # части: крупные вещи по одной, остальное по комнатам
-            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0].lstrip('^'))] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
+            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0].lstrip('^!'))] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
-            lim = 1. if len(parts(u)) == 1 else 1.2; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
+            L = [None if l is None else tuple('!' + k for k in l) if u[0] == 'x' and l[0][0] != '!' else l for l in L]; lim = 1. if len(parts(u)) == 1 else 1.2; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
             if a == 1: C = s.corr(16); er += v[..., CH:] * np.stack([C[y * T:y * T + T, xx * T:xx * T + T] for y, xx in zip(*np.divmod(t[ix], s.G))])
             soft = ((er ** 2).mean((1, 2)).max(-1) < lim ** 2) & (np.abs(er).max((1, 2, 3)) < 4.5 * lim) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
-            for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c))]:
-                key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(np.round(w[ix] * 16) * 255 / 16).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes())
+            for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c, L))]:
+                key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(np.round(w[ix] * 16) * 255 / 16).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes() + t[ix].tobytes())
                 if easy:
                     d = np.clip(np.round(128 + 2 * np.einsum('ij,njkc,lk->nilc', AR[8], x[ix][..., :CH], AR[8], optimize=True)), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((8, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_8')))
                 for z in () if easy else ((16, 12, 8) if a == 1 else (16,)):
                     v = x[ix] if z == 16 else np.einsum('ij,njkc,lk->nilc', AR[z], x[ix], AR[z], optimize=True); d = v[..., :CH]
                     if a == 1: C = s.corr(z); d = d + v[..., CH:] * np.stack([C[y * z:y * z + z, xx * z:xx * z + z] for y, xx in zip(*np.divmod(t[ix], s.G))])
                     d = np.clip(np.floor(128 + d / 2 + BY[None, :z, :z, None]), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((256 * z if a == 1 else 2048, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_{256 * z if a == 1 else 2048}')))
-                jobs.append((0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W'))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], t=np.diff(t[ix], prepend=0).tolist(), h=H.hexdigest()[:8], **({'x': 1} if u[0] == 'x' else {}), **({'q': 1} if easy else {}))
-def chunks(ix, c):  # в одном листе не больше 250 сочетаний
+                jobs.append((0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W', t[ix]))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], h=H.hexdigest()[:8], **({'q': 1} if easy else {}))
+def chunks(ix, c, L):  # в одном листе не больше 250 сочетаний
     o = [ix]
     while o:
-        i = o.pop(0); us = np.unique(c[i]); us = us[us >= 0]
+        i = o.pop(0); us = np.unique(c[i]); us = us[us >= 0]; us = np.array(sorted(us.tolist(), key=lambda k: L[k]), np.int64)
         if len(us) > 250: o[:0] = [i[:len(i) // 2], i[len(i) // 2:]]
         else: yield i, us
 RN = ['bed', 'bath', 'hall', 'liv', 'log']
 def room(k):
     b = I[k]['b']; x, z = (b[0] + b[3]) / 2, (b[2] + b[5]) / 2; return 4 if x < 1.12 and z > 3.1 else 1 if z < 2.15 and x > 4.3 else 0 if x < 4.3 and z < 3.2 else 2 if z < 3.95 and x > 4.3 else 3
-def sheet(x, cols, rows, name):
-    n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), 255 if name.endswith('_W') else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); p = f'out/{name}.webp'; Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o).save(p, lossless=True, quality=90, method=5); return os.path.getsize(p)
+def sheet(x, cols, rows, name, t=None):
+    n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), 255 if t is not None else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); im = Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o); p = f'out/{name}.webp'
+    if t is None: im.save(p, lossless=True, quality=90, method=5); return os.path.getsize(p)
+    b = io.BytesIO(); im.save(b, 'webp', lossless=True, quality=90, method=5); d = np.diff(t, prepend=0); assert (d[1:] > 0).all(); v = bytearray(); p = f'out/{name}.bin'  # номера плиток: разности по 7 бит
+    for k in d.tolist():
+        while k > 127: v.append(k & 127 | 128); k >>= 7
+        v.append(k)
+    open(p, 'wb').write(len(v).to_bytes(4, 'little') + bytes(v) + b.getvalue()); return os.path.getsize(p)
 for a in (1, 2): Atlas(a).run()
 for r, j in jobs: tot[r] = tot.get(r, 0) + j.result()
 json.dump(PT, open(f'out/pt_{KEY}.json', 'w'), separators=(',', ':')); log({k: f'{v/1e6:.2f} МБ' for k, v in tot.items()}, 'частей', len(PT))

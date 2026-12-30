@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: { path: cfg, sparse-checkout: fin }
+        with: { path: cfg, sparse-checkout: "fin\ntools" }
       - id: q
         run: python3 -c "import json;d=json.load(open('cfg/fin/site.json'));print('run='+('${{ inputs.run }}' or str(d['run'])));print('site='+str(d['site']))" >> $GITHUB_OUTPUT && mv cfg /tmp/cfg
       - uses: actions/checkout@v4
@@ -24,8 +24,8 @@ jobs:
           set -E; exec 3>&1; exec > /tmp/log.txt 2>&1; trap 'c="$BASH_COMMAND"; exec >&3 2>&1; echo "::error::$c ~ $(tail -c 2500 /tmp/log.txt | tr "\n" "~")"' ERR; du -sh p; df -h . | tail -1
           git config user.name kv && git config user.email kv@localhost; mkdir -p /tmp/rep && cp p/rep_*.txt /tmp/rep/; mv p/err_*.jpg /tmp/rep/ || true; mv kvb/kv-src /tmp/kv-src; rm -rf kvb; mv p /tmp/p
           if [ "${{ steps.q.outputs.site }}" = 1 ]; then
-            L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_*.webp $L/; cp /tmp/p/p_*.webp $L/
-            python3 -c "import json;d={};[d.update(json.load(open(f'/tmp/p/pt_{k}.json'))) for k in 'ASBLC'];json.dump(d,open('$L/pt.json','w'),separators=(',',':'))"
+            L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_*.webp $L/; find /tmp/p -name 'p_*' -exec mv -t $L {} +
+            python3 /tmp/cfg/tools/ptab.py /tmp/p $L/pt.json | tee /tmp/rep/ptab.txt
             (cd /tmp/kv-src && npm ci --no-audit --no-fund --silent && mkdir -p dist && OUT=/tmp/site node tools/pack.mjs build_t22 lm_t22 --one | head -5 | tee /tmp/rep/pack.txt)
             git checkout -q -b next && rm -rf kv-339 && mv /tmp/site kv-339 && git add -A kv-339 && git commit -qm "Квартира 3D: свет для сочетаний вещей посчитан честно" && git push -qf origin next:kv-next-${{ inputs.run && 'f' || 's' }}${{ github.run_number }}
           fi
