@@ -21,11 +21,12 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
   const table = () => (tb ??= (async () => { const q = JSON.parse(await (await get('pt.json')).text()), P = {}; for (const k in q.P) { const [cols, h, f, u] = q.P[k]; let n = 0; P[k] = { cols, h, q: f, u: Uint32Array.from(u, (v) => (n += v)), t: null }; } ID = q.I; SETS = q.L; PT = P; })().catch((e) => { tb = null; throw e; }));
   // листы поправок лежат в памяти видеокарты, пока хватает места: давно не нужные уходят первыми
   const sheets = new Map(), LIMIT = (small ? 40 : 160) * 1e6;
+  // Номера плиток части (разности по 7 бит) лежат в одном файле с её весами. Веса до поры остаются сжатыми: сразу все в видеопамять не поместились бы
+  const list = (key) => { const P = PT[key], [st, a] = key.split('@'); return P.p ??= get(`p_${st}_${a}_W.bin`, null, P.h).then((f) => f.arrayBuffer()).then((b) => { const e = 4 + new DataView(b).getUint32(0, true), v = new Uint8Array(b), t = []; let n = 0, k = 0, z = 0; for (let i = 4; i < e; i++) { k |= (v[i] & 127) << z; if (v[i] > 127) z += 7; else { t.push(n += k); k = z = 0; } } P.b = new Blob([v.subarray(e)], { type: 'image/webp' }); P.t = t; }).catch((e) => { P.p = null; throw e; }); };
   const sheet = (key, w) => {
     const n = key + w; let q = sheets.get(n); if (q) { q.at = ++tick; return q; } const [st, a] = key.split('@'); q = { at: ++tick, size: 0, t: null }; sheets.set(n, q);
     const pic = (f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    // рядом с весами лежат номера плиток: разности по 7 бит
-    q.p = (w ? get(`p_${st}_${a}_W.bin`, null, PT[key].h).then((f) => f.arrayBuffer()).then((b) => { const e = 4 + new DataView(b).getUint32(0, true), v = new Uint8Array(b), t = []; let n = 0, k = 0, z = 0; for (let i = 4; i < e; i++) { k |= (v[i] & 127) << z; if (v[i] > 127) z += 7; else { t.push(n += k); k = z = 0; } } PT[key].t ??= t; return pic(new Blob([v.subarray(e)], { type: 'image/webp' })); }) : get(`p_${st}_${a}_${PT[key].q ? 8 : a[0] === '1' ? LRT.A.width : 2048}.webp`, null, PT[key].h).then(pic)).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
+    q.p = (w ? list(key).then(() => pic(PT[key].b)) : get(`p_${st}_${a}_${PT[key].q ? 8 : a[0] === '1' ? LRT.A.width : 2048}.webp`, null, PT[key].h).then(pic)).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
   };
   const trim = () => { let sum = 0; for (const [n, q] of [...sheets].sort((x, y) => y[1].at - x[1].at)) if ((sum += q.size) > LIMIT && q.t) { q.t.dispose(); sheets.delete(n); } };
   // Исходные плитки откладываются перед первой правкой. Свет всегда складывается от них заново: если прибавлять и вычитать прямо в карте,
@@ -42,32 +43,47 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
       const tiles = new Set(); for (const q of chg) for (const t of PT[q].t) tiles.add(t); J.push({ a, k, now, tiles, ht, on: Object.keys(now).filter((q) => PT[q].t.some((t) => tiles.has(t))) });
     } return J;
   }
-  function apply({ a, k, now, tiles, on, ht }) {
-    const R = a === 1 ? LRT[k] : LRT2[k], z = a === 1 && DL.at[k], dm = z && (DL.map ??= new Map(DL.J.t.map((t, i) => [t, i]))), grid = a === 1 ? 256 : 128, s = R.width / grid, S = (store[k + a] ??= { p: [], n: 0, at: new Map() }), slots = []; let door = false;
+  // Карта, плитки, которые меняются, и куда их вернуть: у плиток рядом с дверями есть ещё две копии — дверь открыта и закрыта
+  function open({ a, k, tiles }) {
+    const R = a === 1 ? LRT[k] : LRT2[k], z = a === 1 && DL.at[k], dm = z && (DL.map ??= new Map(DL.J.t.map((t, i) => [t, i]))), grid = a === 1 ? 256 : 128, slots = []; let door = false;
     for (const t of tiles) { const d = z ? dm.get(t) : undefined; if (d === undefined) slots.push([t, 0, xy(t, grid)]); else { door = true; slots.push([t, 1, xy(d, DL.J.cols)], [t, 2, xy(d, DL.J.cols)]); } }
-    const from = [R, z && z.c, z && z.a]; if (H && H.width !== HC * s) { H.dispose(); H = null; } H ??= target(HC * s); CP.uniforms.s.value = M.uniforms.s.value = s;
-    for (let o = 0; o < slots.length; o += HC * HC) {
-      const part = slots.slice(o, o + HC * HC), save = {}, load = {}, put = [[], [], []];
-      part.forEach(([t, w, p], i) => { const id = t * 3 + w, h = xy(i, HC); let q = S.at.get(id); if (q === undefined) { S.at.set(id, q = S.n++); (save[(q / 1024 | 0) + '.' + w] ??= []).push([...xy(q % 1024, PG), ...p]); } (load[q / 1024 | 0] ??= []).push([...h, ...xy(q % 1024, PG)]); put[w].push([...p, ...h]); });
-      for (const q in save) { const [n, w] = q.split('.').map(Number); S.p[n] ??= target(PG * s, R.texture); copy(save[q], from[w], S.p[n]); }
-      for (const n in load) copy(load[n], S.p[n], H);
-      for (const key of on) {
-        const P = PT[key], I = at(key), L = []; part.forEach(([t], i) => { const q = I.get(t); if (q !== undefined) L.push([...xy(i, HC), ...xy(q, P.cols)]); }); if (!L.length) continue;
-        const U = M.uniforms; AL.fill(0); vec(P, ht).forEach((q, n) => { AL[n * 2] = q; }); alpha.needsUpdate = true; U.q.value = P.q || 0; U.e.value = sheet(key, '').t; U.w.value = sheet(key, 'W').t; draw(L, H, M);
-      }
-      put.forEach((L, w) => { if (L.length) copy(L, H, from[w]); });
-    }
-    applied[k + a] = now; if (door) { z.k.set(0, 0, 0, 0); doorMix([k]); }
+    const s = R.width / grid; CP.uniforms.s.value = M.uniforms.s.value = s; return { k, z, R, s, door, slots, S: (store[k + a] ??= { p: [], n: 0, at: new Map() }), from: [R, z && z.c, z && z.a] };
+  }
+  // исходные плитки ложатся в T, к ним прибавляются поправки, сумма возвращается в карту
+  function lay({ R, s, S, from }, part, T, hc) {
+    const save = {}, load = {}, put = [[], [], []];
+    part.forEach(([t, w, p], i) => { const id = t * 3 + w, h = xy(i, hc); let q = S.at.get(id); if (q === undefined) { S.at.set(id, q = S.n++); (save[(q / 1024 | 0) + '.' + w] ??= []).push([...xy(q % 1024, PG), ...p]); } (load[q / 1024 | 0] ??= []).push([...h, ...xy(q % 1024, PG)]); put[w].push([...p, ...h]); });
+    for (const q in save) { const [n, w] = q.split('.').map(Number); S.p[n] ??= target(PG * s, R.texture); copy(save[q], from[w], S.p[n]); }
+    for (const n in load) copy(load[n], S.p[n], T); return put;
+  }
+  function plus(key, part, T, hc, ht) {
+    const P = PT[key], I = at(key), L = []; part.forEach(([t], i) => { const q = I.get(t); if (q !== undefined) L.push([...xy(i, hc), ...xy(q, P.cols)]); }); if (!L.length) return;
+    const U = M.uniforms; AL.fill(0); vec(P, ht).forEach((q, n) => { AL[n * 2] = q; }); alpha.needsUpdate = true; U.q.value = P.q || 0; U.e.value = sheet(key, '').t; U.w.value = sheet(key, 'W').t; draw(L, T, M);
+  }
+  const shut = (c, put, T, job) => { put.forEach((L, w) => { if (L.length) copy(L, T, c.from[w]); }); if (job) { applied[job.k + job.a] = job.now; if (c.door) { c.z.k.set(0, 0, 0, 0); doorMix([c.k]); } } };
+  function apply(j) {
+    const c = open(j); if (H && H.width !== HC * c.s) { H.dispose(); H = null; } H ??= target(HC * c.s);
+    for (let o = 0; o < c.slots.length; o += HC * HC) { const part = c.slots.slice(o, o + HC * HC), put = lay(c, part, H, HC); for (const key of j.on) plus(key, part, H, HC, j.ht); shut(c, put, H, o + HC * HC >= c.slots.length && j); }
+  }
+  // Убрано сразу очень много: листы не помещаются в память телефона все вместе, поэтому карта складывается порциями и подменяется в самом конце
+  const bytes = (key) => { const P = PT[key], z = P.q ? 8 : key.split('@')[1][0] === '1' ? LRT.A.width / 256 : 16; return P.t.length * (z * z + 64) * 4; }, raw = (f) => { const ac = renderer.autoClear; renderer.autoClear = false; try { return f(); } finally { renderer.autoClear = ac; renderer.setRenderTarget(null); } };
+  const heavy = (J) => [...new Set(J.flatMap((j) => j.on))].reduce((n, q) => n + bytes(q), 0);
+  async function pour(j) {
+    const c = open(j), hc = Math.ceil(Math.sqrt(c.slots.length)), T = target(hc * c.s);
+    try {
+      const put = raw(() => lay(c, c.slots, T, hc)), Q = [...j.on]; while (Q.length) { const L = []; let n = 0; while (Q.length && (!L.length || n + bytes(Q[0]) < LIMIT * .7)) n += bytes(Q[0]), L.push(Q.shift()); await load([{ on: L }]); raw(() => { CP.uniforms.s.value = M.uniforms.s.value = c.s; for (const key of L) plus(key, c.slots, T, hc, j.ht); }); trim(); }
+      raw(() => { CP.uniforms.s.value = c.s; shut(c, put, T, j); });
+    } finally { T.dispose(); }
   }
   const load = (J) => Promise.all([...new Set(J.flatMap((j) => j.on.flatMap((q) => [q + '/W', q + '/'])))].map((q) => sheet(...q.split('/')).p));
   // Вещь выбрали: считаем, какие листы понадобятся, если её убрать или заменить, и готовим их заранее
-  async function warm(ahead) { if (!LRT.A) return; await doorsReady(); await table(); const as = (f) => ahead.flatMap((q) => { ov = q; try { return f(); } finally { ov = null; } }); await Promise.all([...new Set(as(lack))].map((q) => sheet(q, 'W').p)); await load(as(plan)); }
+  async function warm(ahead) { if (!LRT.A) return; await doorsReady(); await table(); const as = (f) => ahead.flatMap((q) => { ov = q; try { return f(); } finally { ov = null; } }); await Promise.all(as(lack).map(list)); const J = as(plan); if (heavy(J) < LIMIT * 2) await load(J); }
   const dirty = () => (m().off && Object.keys(m().off).length) || Object.keys(m().alt).length;
   async function run() {
     if (busy) { again = true; return; } if (!LRT.A || (!PT && !dirty())) return; busy = true;
     try {
       await doorsReady(); await table(); let J;
-      do { again = false; for (let L; (L = lack()).length;) await Promise.all(L.map((q) => sheet(q, 'W').p)); J = plan(); await load(J); if (again) continue; const ac = renderer.autoClear; renderer.autoClear = false; try { for (const j of J) apply(j); } finally { renderer.autoClear = ac; renderer.setRenderTarget(null); } } while (again || lack().length || plan().length); fails = 0; trim();
+      do { again = false; for (let L; (L = lack()).length;) await Promise.all(L.map(list)); J = plan(); if (heavy(J) > LIMIT * 2) { for (const j of J) await pour(j); continue; } await load(J); if (again) continue; raw(() => J.forEach(apply)); } while (again || lack().length || plan().length); fails = 0; trim();
     } catch (e) { console.warn('свет после перестановки', e); if (++fails < 4) setTimeout(run, 1500 * fails); }
     H?.dispose(); H = null; busy = false; done(); wake(3);
   }
