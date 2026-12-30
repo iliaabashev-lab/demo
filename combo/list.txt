@@ -1,0 +1,4 @@
+g0 g3 g4 b9
+g0_b1 g0_b2 g0_g3 g0_g4 b1_b2 b1_g3 b1_g4 b2_g3 b2_g4 g3_g4 b0_b1 b0_b2
+g0_s0 g0_s1 g0_s2 b1_s0 b1_s1 b1_s2 b2_s0 b2_s1 b2_s2 g3_s1 g3_s2 s0_s1 s0_s2 s1_s2
+va_g0 va_b1 va_b2 va_g3 va_g4 vb_g0 vb_b1 vb_b2 vb_g3 vb_g4 vc_b1 vc_b2 vc_g3 vc_g4 va_vb va_vc vb_vc

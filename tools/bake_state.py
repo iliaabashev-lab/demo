@@ -11,7 +11,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene; sc.render.engine = 'CYCLES'; cy = sc.cycles
 cy.device = 'CPU'; cy.samples = SPP; cy.seed = SEED * 7919 + 31; cy.use_adaptive_sampling = False; cy.use_denoising = False
 cy.max_bounces = 8; cy.diffuse_bounces = 8; cy.sample_clamp_indirect = 6; cy.sample_clamp_direct = 0; cy.caustics_reflective = cy.caustics_refractive = False
-ALB = np.array([a + [1.0] for a in J['alb']], np.float32); ALB[:, :3] = np.minimum(ALB[:, :3], .82); ST = States(); GE = Geo(ST); T = GE.T; RUGS = GE.rugs(ALB)
+ALB = np.array([a + [1.0] for a in J['alb']], np.float32); ALB[:, :3] = np.minimum(ALB[:, :3], .82); ST = States(); GE = Geo(ST, sub=.3 if '_' in STATE and STATE[0] != 'i' else 0); T = GE.T; RUGS = GE.rugs(ALB)
 def mat(img):
     m = bpy.data.materials.new('d'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
     o = nt.nodes.new('ShaderNodeOutputMaterial'); d = nt.nodes.new('ShaderNodeBsdfDiffuse'); at = nt.nodes.new('ShaderNodeAttribute'); at.attribute_name = 'alb'

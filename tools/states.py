@@ -34,27 +34,46 @@ class States:
         s.cls['m9'] = sorted(k for k in s.small if not up(k))  # убраны все мелочи, мебель стоит
         s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1', 'bed~1', 'basin~1', 'sink~1'], 'vc': ['table~2', 'bar~1', 'wash~1', 'sconce0~1', 'sconce1~1', 'throw_bed~1'] + sorted(k for k in s.alts if re.match(r'pil\d+~1$', k))}
         assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts ^ (set(sum(s.new.values(), [])) | s.rug1)
+        # Соседи, которые в прошлом расчёте попали в одну группу, разведены; сочетания групп считаются честно, а не складываются
+        s.cls.update(g0=['bed', 'table'], g3=['shelf_bed', 'stool0', 'tab_log'], g4=['stool1', 'tree'], b9=sorted(s.big))
         s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'i9', 'm9', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
     def vol(s, k): b = s.I[k]['b']; return (b[3] - b[0]) * (b[4] - b[1] + .05) * (b[5] - b[2])
     def desc(s, k): return {k}.union(*[s.desc(q) for q in s.kids.get(k, [])])
     def old(s, k): return {s.I[k]['alt']} | set(s.I[k].get('drop', []))
+    # Сочетание групп через «_»: [(группа, вещи)]. Одну вещь нельзя сразу и убрать, и заменить: замена важнее, кроме стола в vb_g0
+    def parts(s, st):
+        I = s.I; out = []; old = set(); kill = set(); ps = st.split('_')
+        for p in sorted(ps, key=lambda p: p[0] != 'v'):
+            if p[0] == 'v':
+                L = [k for k in s.new[p] if not (s.old(k) & old) and not (st == 'vb_g0' and I[k]['alt'] == 'table')]
+                old |= set().union(*[s.old(k) for k in L])
+            else: L = [k for k in s.cls[p] if k not in old]; kill |= set().union(*[s.desc(k) for k in L])
+            out.append([p, L])
+        for q in out:
+            if q[0][0] == 'v': q[1] = [k for k in q[1] if not ({I[k]['alt'], I[k].get('par')} & kill)]
+        return sorted(out, key=lambda q: ps.index(q[0]))
+    def ids(s, p, L): return set(L).union(*[s.old(k) for k in L]) if p[0] == 'v' else set().union(*[s.desc(k) for k in L])
     # изменившиеся предметы: по ним размечается, чья это тень
     def changed(s, st):
+        if '_' in st: return sum((L for _, L in s.parts(st)), [])
         if st in s.cls: return s.cls[st]
         if st == 'n': return sorted(k for k in s.big | s.small if not s.I[k].get('par'))
         if st in s.new: return s.new[st]
         if st[0] == 'x': return sorted(q for k in s.new['v' + st[1]] for q in s.kids.get(s.I[k]['alt'], []) if q not in s.I[k].get('drop', []) and q not in s.inner)
         return []
     def gone(s, st):
+        if '_' in st: return set().union(*[s.ids(p, L) - set(L if p[0] == 'v' else []) for p, L in s.parts(st)])
         if st in s.cls: return set().union(*[s.desc(k) for k in s.cls[st]])
         if st == 'n': return s.big | s.small | s.inner
         if st in s.new: return set().union(*[s.old(k) for k in s.new[st]])
         if st[0] == 'x': return s.gone('v' + st[1]).union(*[s.desc(k) for k in s.changed(st)])
         return set()
-    def add(s, st): return set(s.new.get('v' + st[1], [])) if st[0] in 'vx' else set()
+    def add(s, st):
+        if '_' in st: return set().union(*[set(L) for p, L in s.parts(st) if p[0] == 'v'])
+        return set(s.new.get('v' + st[1], [])) if st[0] in 'vx' else set()
     def ref(s, st): return 'open' if st[0] == 'i' else 'v' + st[1] if st[0] == 'x' else 'base'
     def isopen(s, st): return st == 'open' or st[0] == 'i'
-    def reach(s, st): return {'s': .8, 'x': .8, 'i': .5, 'b': 2.4, 'v': 2.4}.get(st[0], 99)
+    def reach(s, st): return {'g': 2.4, 's': .8, 'x': .8, 'i': .5, 'b': 2.4, 'v': 2.4}.get(st[0], 99)
     def atlases(s, st):
         if st == 'lamp': return [1]
         if st[0] in 'ix': return [2]
@@ -63,11 +82,28 @@ class States:
 # Геометрия и цели расчёта: одни и те же для Blender и для сборки
 DT = np.dtype([('p', '<f4', 3), ('uv', '<u2', 2), ('n', 'i1', 3), ('m', 'u1')])
 class Geo:
-    def __init__(g, S, d='bake/'):
+    def __init__(g, S, d='bake/', sub=0):
         import gzip
         g.S = S; g.T = np.frombuffer(gzip.open(d + 'all.bin.gz').read(), DT).reshape(-1, 3).copy(); own = gzip.open(d + 'own.bin.gz').read(); N = g.N = len(g.T)
         g.pc = np.frombuffer(own, '<u2', N).astype(np.int64) - 1; fl = np.frombuffer(own, 'u1', N, N * 2); g.cls = fl & 7; g.at2 = (fl & 8) > 0; g.inn = (fl & 16) > 0; g.back = (fl & 32) > 0
-        PC = S.PC; g.name = np.array([p['it'] for p in PC])[g.pc]; g.kind = np.array([p['t'] for p in PC])[g.pc]; g.mv = np.array([p['v'] for p in PC])[g.pc]; g.lo, g.hi = g.T['p'].min(1), g.T['p'].max(1)
+        PC = S.PC
+        if sub: g.split(sub)
+        g.name = np.array([p['it'] for p in PC])[g.pc]; g.kind = np.array([p['t'] for p in PC])[g.pc]; g.mv = np.array([p['v'] for p in PC])[g.pc]
+        g.lo, g.hi = g.T['p'].min(1), g.T['p'].max(1)
+    # крупные грани делятся пополам, пока не станут мельче: тогда для сочетания считается только место, где вещи влияют обе
+    def split(g, size):
+        keys = ('pc', 'cls', 'at2', 'inn', 'back')
+        for _ in range(16):
+            P = g.T['p']; e = np.stack([np.linalg.norm(P[:, i] - P[:, (i + 1) % 3], axis=1) for i in range(3)], 1); w = np.nonzero((e.max(1) > size) & (g.cls < 3))[0]
+            if not len(w): break
+            i = e[w].argmax(1); a = g.T[w, i]; b = g.T[w, (i + 1) % 3]; c = g.T[w, (i + 2) % 3]; m = a.copy(); m['p'] = (a['p'] + b['p']) / 2; m['uv'] = ((a['uv'].astype(np.int64) + b['uv'] + 1) // 2).astype(np.uint16)
+            n = a['n'].astype(np.float32) + b['n']; n *= 127 / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6); m['n'] = np.where((a['n'] == b['n']).all(1)[:, None], a['n'], np.round(n)).astype(np.int8)
+            g.T[w] = np.stack([a, m, c], 1); g.T = np.concatenate([g.T, np.stack([m, b, c], 1)])
+            for k in keys: v = getattr(g, k); setattr(g, k, np.concatenate([v, v[w]]))
+        g.N = len(g.T)
+    # где сочетание групп отличается от суммы: рядом с вещами каждой из них
+    def both(g, st):
+        S = g.S; P = S.parts(st); small = sum(p[0] == 's' for p, _ in P); K = [g.near(S.ids(p, L), {0: 1.6, 1: .8 if p[0] == 's' else 1.1, 2: .5}[small]) for p, L in P]; return P, K
     def isin(g, ids): return np.isin(g.name, list(ids))
     def near(g, ids, R):
         k = np.zeros(g.N, bool)
@@ -78,6 +114,10 @@ class Geo:
         S = g.S; op = S.isopen(st); add = g.isin(S.add(st)); show = (~g.isin(S.alts) | add) & ((g.kind != 1) | op) & ~g.isin(S.gone(st)); ghost = g.isin(S.rugs); lit = g.cls < (2 if SET == 'C' else 3); tg = {}; r1 = g.isin(S.rug1) & ~g.at2
         if st == 'open': tg[1] = show & ~g.at2 & lit & ((g.back & (g.mv >= 0)) | g.inn)
         if op: tg[2] = show & g.at2 & (g.kind == 1) & lit
+        elif '_' in st:
+            P, K = g.both(st); k = np.logical_and.reduce(K); tg[1] = (show | g.isin(S.rug0) | r1) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k)
+            for i, (p, L) in enumerate(P):
+                if p[0] == 'v': tg[2] |= g.isin(L) & g.at2 & lit & np.logical_or.reduce([q for j, q in enumerate(K) if j != i])
         elif st[0] == 'x': tg[2] = add & g.at2 & lit & ~ghost
         elif st == 'lamp': tg[1] = (show | r1) & ~g.at2 & lit
         else:
