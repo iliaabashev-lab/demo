@@ -45,11 +45,11 @@ def scene(name, V):
 def shoot(o, d, far):  # что закрывает луч первым и на каком расстоянии
     r = scene('g', GV).run(o.astype(np.float32), d.astype(np.float32), dists=far.astype(np.float32), output=1); p = np.asarray(r['primID']); return np.where(p >= 0, GW[np.maximum(p, 0)], -1), np.asarray(r['tfar'])
 def work(job):
-    P, Nn = job; m = len(P); K = len(IDS); prox = np.zeros((m, K), np.float32); dm = np.full(m, 99, np.float32); near = np.full((m, K), 99, np.float32)
+    P, Nn = job; m = len(P); K = len(IDS); x_, z_ = P[:, 0] + Nn[:, 0] * .06, P[:, 2] + Nn[:, 2] * .06; rp = np.where((x_ < 1.12) & (z_ > 3.1), 4, np.where((z_ < 2.15) & (x_ > 4.3), 1, np.where((x_ < 4.3) & (z_ < 3.2), 0, np.where((z_ < 3.95) & (x_ > 4.3), 2, 3)))); prox = np.zeros((m, K), np.float32); dm = np.full(m, 99, np.float32); near = np.full((m, K), 99, np.float32)
     for j, p in enumerate(PARTS):
         for q in p:
             b = np.array(I[q]['b'], np.float32); near[:, j] = np.minimum(near[:, j], np.sqrt((np.maximum(np.maximum(b[:3] - P, P - b[3:]), 0) ** 2).sum(1)))
-        prox[:, j] = np.minimum(.3 * AREA[j] / (near[:, j] ** 2 + .02), 1) * (near[:, j] < REACH)
+        prox[:, j] = np.minimum(.3 * AREA[j] / (near[:, j] ** 2 + .02), 1) * (near[:, j] < REACH) * np.where(rp == room(IDS[j]), 1, .02)  # вещь за стеной хозяином по близости не бывает
     dm = near.min(1); O = P + Nn * .0015; up = np.where(np.abs(Nn[:, 1:2]) < .9, np.array([[0, 1, 0]], np.float32), np.array([[1, 0, 0]], np.float32)); X = np.cross(up, Nn); X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-6); Y = np.cross(Nn, X); AO = np.zeros((m, K), np.float32); far = np.full(m, REACH, np.float32); rows = np.arange(m)
     for h in HEMI: w, t = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI) / (1 + (t[k] / .7) ** 2)
     DI = {c: np.zeros((m, K), np.float32) for c in 'ABLC'}; TO = {c: np.full(m, 1e-9, np.float32) for c in 'ABLC'}
