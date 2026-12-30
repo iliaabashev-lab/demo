@@ -239,9 +239,9 @@ export const TILE = `precision highp float;precision highp sampler2D;flat in ive
 // Перестановка: разница света в плитках прибавляется к карте или вычитается. w — чья это тень (две ближайшие вещи и доля первой), al — кого убрали теперь и кого до этого
 export const PATCHV = `precision highp float;in vec3 position;in vec4 c;uniform vec2 dst;uniform float s;flat out ivec2 d;void main(){d=ivec2((c.zw-c.xy)*s);gl_Position=vec4((c.xy+position.xy)*s/dst*2.-1.,0.,1.);}`;
 export const BLIT = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D t;void main(){O=max(texelFetch(t,ivec2(gl_FragCoord.xy)+d,0),0.);}`;
-export const PATCH = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D e,w,al;uniform float s,pr;
-void main(){ivec2 p=ivec2(gl_FragCoord.xy)+d;int S=int(s);ivec3 i=ivec3(texelFetch(w,p*8/S,0).rgb*255.+.5);vec2 A=texelFetch(al,ivec2(i.r,0),0).rg,B=texelFetch(al,ivec2(i.g,0),0).rg;float k;O=vec4(0.);
- if(pr>.5){vec2 C=texelFetch(al,ivec2(i.b,0),0).rg;k=A.r*B.r*C.r-A.g*B.g*C.g;}else{float f=float(i.b)/255.;k=mix(B.r-B.g,A.r-A.g,f);}if(abs(k)<.003)return;
+export const PATCH = `precision highp float;precision highp int;precision highp sampler2D;flat in ivec2 d;out vec4 O;uniform sampler2D e,w,al;uniform float s;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy)+d;int S=int(s);vec3 i=texelFetch(w,p*8/S,0).rgb*255.+.5;O=vec4(0.);
+ float k=mix(texelFetch(al,ivec2(int(i.g),0),0).r,texelFetch(al,ivec2(int(i.r),0),0).r,floor(i.b)/255.);if(k<.003)return;
  ivec2 l=p%S,r=min(min(l,S-1-l),ivec2(3));vec3 c=texelFetch(e,p,0).rgb,a=vec3(0.),q=vec3(0.);
  for(int j=-r.y;j<=r.y;j++)for(int n=-r.x;n<=r.x;n++){vec3 v=texelFetch(e,p+ivec2(n,j),0).rgb,z=(v-c)*110.,g=exp(-float(n*n+j*j)*.13-z*z);a+=v*g;q+=g;}
  O=vec4((a/q*255.-128.)*(2./255.)*k,0.);}`;

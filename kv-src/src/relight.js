@@ -1,26 +1,27 @@
 // Свет после перестановки. Вещь убрали или заменили — на её месте не должно остаться тени.
-// Для каждой группы вещей в облаке посчитано, насколько меняется свет вокруг (tools/cloud/tools/states.py). Здесь эта разница
+// Для каждой группы вещей и для сочетаний соседних групп в облаке посчитан настоящий свет (tools/cloud/tools/pair.py). Здесь эта разница
 // прибавляется к исходным картам, и только в плитках вокруг неё, поэтому смена света занимает доли секунды.
+// Поправка сочетания (кровать и тумбы, телевизор и полка под ним) включается, когда убраны все его вещи: тени складываются не поровну.
 import * as THREE from 'three'; import * as SH from './shaders.js';
-const KEY = ['A', 'S', 'B', 'L', 'C'], ONE = ['s0', 's1', 's2', 'b0', 'b1', 'b2', 'va', 'vb', 'vc', 'n', 'm9'], TWO = [...ONE, 'i0', 'i1', 'i2', 'i9', 'xa', 'xb', 'xc'];
+const KEY = ['A', 'S', 'B', 'L', 'C'];
 export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady, doorMix, top, done, wake, small }) {
   let PT = null, tb = null, busy = false, again = false, ov = null, fails = 0, tick = 0; const scene = new THREE.Scene(), cam = new THREE.Camera(), AL = new Float32Array(512), alpha = new THREE.DataTexture(AL, 256, 1, THREE.RGFormat, THREE.FloatType);
   const near = (t) => { t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.NearestFilter; t.flipY = false; t.needsUpdate = true; return t; }; near(alpha);
   const mat = (f, uniforms, o = {}) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: SH.PATCHV, fragmentShader: f, depthTest: false, depthWrite: false, uniforms: { s: { value: 16 }, dst: { value: new THREE.Vector2() }, ...uniforms }, ...o });
-  const M = mat(SH.PATCH, { e: { value: null }, w: { value: null }, al: { value: alpha }, pr: { value: 0 } }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation }), CP = mat(SH.BLIT, { t: { value: null } }), mesh = new THREE.Mesh(new THREE.BufferGeometry(), M); mesh.frustumCulled = false; scene.add(mesh);
+  const M = mat(SH.PATCH, { e: { value: null }, w: { value: null }, al: { value: alpha } }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation }), CP = mat(SH.BLIT, { t: { value: null } }), mesh = new THREE.Mesh(new THREE.BufferGeometry(), M); mesh.frustumCulled = false; scene.add(mesh);
   // насколько вещь отсутствует: ушла вместе с опорой — тень опоры уже учтена, заменена — за неё отвечает заплатка замены
   const m = () => ov || mod(), up = (id) => { for (let p = items[id]?.par; p; p = items[p]?.par) if (m().off[p] || (m().alt[p] && !items[p + '~' + m().alt[p]]?.over)) return p; return null; };
-  const want = (st, id) => { const o = items[id]; if (!o) return 0; if (st[0] === 'v') return m().alt[o.alt] === +id.split('~')[1] && !m().off[o.alt] ? 1 : 0; if (!m().off[id]) return 0; const p = up(id); if (st[0] === 'x') return p && !m().off[p] ? 1 : 0; return p ? 0 : 1; };
-  const vec = (st, ids) => Float32Array.from(ids, (id) => want(st, id));
+  const want = (x, id) => { const o = items[id]; if (!o) return 0; if (id.includes('~')) return m().alt[o.alt] === +id.split('~')[1] && !m().off[o.alt] ? 1 : 0; if (!m().off[id]) return 0; const p = up(id); if (x) return p && !m().off[p] ? 1 : 0; return p ? 0 : 1; };
+  const vec = (P) => P.u.map((c) => +c.every((id) => want(P.x, id)));
   const quads = (L) => { const n = L.length, P = new Float32Array(n * 12), C = new Float32Array(n * 16), I = new Uint32Array(n * 6), g = new THREE.BufferGeometry(); L.forEach((c, i) => { for (let v = 0; v < 4; v++) { P.set([v & 1, v >> 1, 0], (i * 4 + v) * 3); C.set(c, (i * 4 + v) * 4); } I.set([0, 1, 2, 2, 1, 3].map((v) => v + i * 4), i * 6); }); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('c', new THREE.BufferAttribute(C, 4)); g.setIndex(new THREE.BufferAttribute(I, 1)); return g; };
-  const lists = {}, LS = (a) => (lists[a] ??= (a === 1 ? ONE : TWO).flatMap((s) => Object.keys(PT).filter((q) => q.endsWith('@' + a) && q.slice(0, -2).split('-')[0] === s).map((q) => q.slice(0, -2)))), hit = (P, v) => (P.u ? P.u.some((t) => t.every((i) => i === 255 || v[i])) : v.some(Boolean));
-  const sig = (a, k, st) => { const P = PT[st + '@' + a], v = vec(st, P.ids); return hit(P, v) ? v.join('') : ''; };
-  const table = () => (tb ??= (async () => { const P = JSON.parse(await (await get('pt.json')).text()); for (const q in P) if (P[q].d) { let n = 0; P[q].t = P[q].t.map((v) => (n += v)); } PT = P; })().catch((e) => { tb = null; throw e; }));
+  const lists = {}, LS = (a, k) => (lists[a + k] ??= Object.keys(PT).filter((q) => q.endsWith('@' + a + k)));
+  const sig = (q) => { const v = vec(PT[q]); return v.includes(1) ? v.join('') : ''; };
+  const table = () => (tb ??= (async () => { const P = JSON.parse(await (await get('pt.json')).text()); for (const q in P) { let n = 0; P[q].t = P[q].t.map((v) => (n += v)); } PT = P; })().catch((e) => { tb = null; throw e; }));
   // листы поправок лежат в памяти видеокарты, пока хватает места: давно не нужные уходят первыми
   const sheets = new Map(), LIMIT = (small ? 40 : 160) * 1e6;
-  const sheet = (key, k) => {
-    const n = key + k; let q = sheets.get(n); if (q) { q.at = ++tick; return q; } const [st, a] = key.split('@'); q = { at: ++tick, size: 0, t: null }; sheets.set(n, q);
-    q.p = get(`p_${st}_${a}_${k}${k === 'W' ? '' : '_' + (a === '1' ? LRT.A.width : 2048)}.webp`, null, PT[key].h).then((f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
+  const sheet = (key, w) => {
+    const n = key + w; let q = sheets.get(n); if (q) { q.at = ++tick; return q; } const [st, a] = key.split('@'); q = { at: ++tick, size: 0, t: null }; sheets.set(n, q);
+    q.p = get(`p_${st}_${a}_${w || (a[0] === '1' ? LRT.A.width : 2048)}.webp`, null, PT[key].h).then((f) => createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then((b) => { q.t = near(new THREE.Texture(b)); q.size = b.width * b.height * 4; renderer.initTexture(q.t); b.close(); }).catch((e) => { sheets.delete(n); throw e; }); return q;
   };
   const trim = () => { let sum = 0; for (const [n, q] of [...sheets].sort((x, y) => y[1].at - x[1].at)) if ((sum += q.size) > LIMIT && q.t) { q.t.dispose(); sheets.delete(n); } };
   // Исходные плитки откладываются перед первой правкой. Свет всегда складывается от них заново: если прибавлять и вычитать прямо в карте,
@@ -31,8 +32,8 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
   const copy = (L, from, to) => { CP.uniforms.t.value = from.texture; draw(L, to, CP); };
   function plan() {
     const J = []; for (const a of LRT2.A ? [1, 2] : [1]) for (const k of KEY) {
-      if (k === 'C' && !top('C')) continue; const was = applied[k + a] || {}, now = {}, chg = []; for (const st of LS(a)) { if (!PT[st + '@' + a].k.includes(k)) continue; const v = sig(a, k, st); if (v) now[st] = v; if (v !== (was[st] || '')) chg.push(st + '@' + a); } if (!chg.length) continue;
-      const tiles = new Set(); for (const q of chg) for (const t of PT[q].t) tiles.add(t); J.push({ a, k, now, tiles, on: Object.keys(now).map((st) => st + '@' + a).filter((q) => PT[q].t.some((t) => tiles.has(t))) });
+      if (k === 'C' && !top('C')) continue; const was = applied[k + a] || {}, now = {}, chg = []; for (const q of LS(a, k)) { const v = sig(q); if (v) now[q] = v; if (v !== (was[q] || '')) chg.push(q); } if (!chg.length) continue;
+      const tiles = new Set(); for (const q of chg) for (const t of PT[q].t) tiles.add(t); J.push({ a, k, now, tiles, on: Object.keys(now).filter((q) => PT[q].t.some((t) => tiles.has(t))) });
     } return J;
   }
   function apply({ a, k, now, tiles, on }) {
@@ -45,14 +46,14 @@ export function relighter({ renderer, get, mod, items, LRT, LRT2, DL, doorsReady
       for (const q in save) { const [n, w] = q.split('.').map(Number); S.p[n] ??= target(PG * s, R.texture); copy(save[q], from[w], S.p[n]); }
       for (const n in load) copy(load[n], S.p[n], H);
       for (const key of on) {
-        const st = key.split('@')[0], P = PT[key], I = at(key), L = []; part.forEach(([t], i) => { const q = I.get(t); if (q !== undefined) L.push([...xy(i, HC), ...xy(q, P.cols)]); }); if (!L.length) continue;
-        const pr = /^(n|i9|m9)(-|$)/.test(st) ? 1 : 0, U = M.uniforms; AL.fill(pr); vec(st, P.ids).forEach((q, n) => { AL[n * 2] = q; AL[n * 2 + 1] = 0; }); alpha.needsUpdate = true; U.pr.value = pr; U.e.value = sheet(key, k).t; U.w.value = sheet(key, 'W').t; draw(L, H, M);
+        const P = PT[key], I = at(key), L = []; part.forEach(([t], i) => { const q = I.get(t); if (q !== undefined) L.push([...xy(i, HC), ...xy(q, P.cols)]); }); if (!L.length) continue;
+        const U = M.uniforms; AL.fill(0); vec(P).forEach((q, n) => { AL[n * 2] = q; }); alpha.needsUpdate = true; U.e.value = sheet(key, '').t; U.w.value = sheet(key, 'W').t; draw(L, H, M);
       }
       put.forEach((L, w) => { if (L.length) copy(L, H, from[w]); });
     }
     applied[k + a] = now; if (door) { z.k.set(0, 0, 0, 0); doorMix([k]); }
   }
-  const load = (J) => Promise.all([...new Set(J.flatMap((j) => j.on.flatMap((q) => [q + '/W', q + '/' + j.k])))].map((q) => sheet(...q.split('/')).p));
+  const load = (J) => Promise.all([...new Set(J.flatMap((j) => j.on.flatMap((q) => [q + '/W', q + '/'])))].map((q) => sheet(...q.split('/')).p));
   // Вещь выбрали: считаем, какие листы понадобятся, если её убрать или заменить, и готовим их заранее
   async function warm(ahead) { if (!LRT.A) return; await doorsReady(); await table(); const J = []; for (const q of ahead) { ov = q; try { J.push(...plan()); } finally { ov = null; } } await load(J); }
   const dirty = () => (m().off && Object.keys(m().off).length) || Object.keys(m().alt).length;

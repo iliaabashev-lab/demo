@@ -1,5 +1,5 @@
 name: kv-build
-on: { push: { branches: [kv-build], paths: ['kv-src/**', '.github/workflows/kv-build.yml'] } }
+on: { push: { branches: [kv-build], paths: ['kv-src/tools/cloud.txt'] } }
 concurrency: { group: kv-build, cancel-in-progress: true }
 permissions: { contents: write }
 jobs:
