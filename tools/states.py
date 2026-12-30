@@ -103,8 +103,8 @@ class Geo:
             for k in keys: v = getattr(g, k); setattr(g, k, np.concatenate([v, v[w]]))
         g.N = len(g.T)
     # где сочетание групп отличается от суммы: рядом с вещами каждой из них
-    def both(g, st):
-        S = g.S; P = S.parts(st); small = sum(p[0] == 's' for p, _ in P); K = [g.near(S.ids(p, L), {0: 1.6, 1: .8 if p[0] == 's' else 1.1, 2: .5}[small]) for p, L in P]; return P, K
+    def both(g, st, SET='A'):
+        S = g.S; P = S.parts(st); small = sum(p[0] == 's' for p, _ in P); K = [g.near(S.ids(p, L), {0: 4. if SET == 'L' and 'b' in st else 1.6, 1: .8 if p[0] == 's' else 1.1, 2: .5}[small]) for p, L in P]; return P, K
     def isin(g, ids): return np.isin(g.name, list(ids))
     def near(g, ids, R):
         k = np.zeros(g.N, bool)
@@ -116,7 +116,7 @@ class Geo:
         if st == 'open': tg[1] = show & ~g.at2 & lit & ((g.back & (g.mv >= 0)) | g.inn)
         if op: tg[2] = show & g.at2 & (g.kind == 1) & lit
         elif '_' in st:
-            P, K = g.both(st); k = np.logical_and.reduce(K); tg[1] = (show | g.isin(S.rug0) | r1) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k)
+            P, K = g.both(st, SET); k = np.logical_and.reduce(K); tg[1] = (show | g.isin(S.rug0) | r1) & ~g.at2 & lit & k; tg[2] = g.at2 & lit & (g.isin(S.rug1) & k)
             for i, (p, L) in enumerate(P):
                 if p[0] == 'v': tg[2] |= g.isin(L) & g.at2 & lit & np.logical_or.reduce([q for j, q in enumerate(K) if j != i])
         elif st[0] == 'x': tg[2] = add & g.at2 & lit & ~ghost
