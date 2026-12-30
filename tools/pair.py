@@ -3,7 +3,7 @@
 # python tools/pair.py <карта A|S|B|L|C> <папка E и O> <карты сайта> → out/p_*.webp, out/pt_<карта>.json, out/rep_<карта>.txt
 import cv2, sys, os, json, re, time, hashlib, itertools, numpy as np
 from concurrent.futures import ThreadPoolExecutor
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy.ndimage import label, distance_transform_edt, find_objects
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import splu
@@ -12,7 +12,7 @@ KEY, SRC, LM = sys.argv[1:4]; CH = 1 if KEY == 'S' else 3; T = 16; t0 = time.tim
 def log(*a): s = f'{time.time()-t0:.0f} с ' + ' '.join(map(str, a)); print(s, flush=True); REP.write(s + '\n'); REP.flush()
 S = States(); I = S.I; ss = lambda v: (lambda u: u * u * (3 - 2 * u))(np.clip(v, 0, 1)); have = lambda st, a: os.path.exists(f'{SRC}/E_{st}@{a}_{KEY}.npz')
 ALIAS = {'b0': ('g0', 'g3', 'g4'), 'b0_b1': ('g0', 'g3', 'g4', 'b1'), 'b0_b2': ('g0', 'g3', 'g4', 'b2'), 'b9': ('g0', 'g3', 'g4', 'b1', 'b2'), 'm9': ('s0', 's1', 's2'), 'i9': ('i0', 'i1', 'i2')}
-ONE = ['g0', 'g3', 'g4', 'b1', 'b2', 's0', 's1', 's2', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
+ONE = ['g0', 'g3', 'g4', 'b1', 'b2', 's0', 's1', 's2', 's3', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
 parts = lambda st: ALIAS.get(st) or tuple(st.split('_')); LIST = [q for q in open('combo/list.txt').read().split()] + ['b0', 'm9', 'i9', 'i0_i1', 'i0_i2', 'i1_i2']; MULTI = sorted({q for q in LIST if len(parts(q)) > 1}, key=lambda q: (len(parts(q)), q))
 REF = lambda st: 'open' if st[0] == 'i' else 'v' + st[1] if st[0] == 'x' else 'base'
 def kin(k):  # вещь и всё, на чём она стоит
@@ -48,7 +48,27 @@ class Atlas:
             if KEY == 'L':  # задняя стенка шкафа прихожей: луч подсветки сквозь щель открытой двери, tools/spot.py
                 k = G.isin(['hall_w']) & G.at2 & (np.ptp(G.T['p'][..., 2], axis=1) < .004) & (np.abs(G.T['p'][..., 2].mean(1) - 3.85) < .006); q = G.T[k]; t, B, C, x, y = ns['raster'](q['uv'].astype(np.float64) / 65535 * R, R); w = lambda c: q['p'][t, 0, c] * (1 - B - C) + q['p'][t, 1, c] * B + q['p'][t, 2, c] * C; X, Y = w(0), w(1); z = (X > 5.5) & (X < 6.06) & (Y > 1.3) & (Y < 1.64); s.spot = np.zeros((R, R), bool); s.spot[y[z], x[z]] = True; log('пятно в шкафу', int(s.spot.sum()))
             del G
+    LAMP = {'ward': ('bed', 1), 'tvs': ('liv', 0), 'bar': ('liv', 2), 'key': ('hall', 2)}
+    def lost(s, st): g = S.gone(st) if st not in ('base', 'open') else set(); al = {I[k]['alt'] for k in S.add(st)}; return [s.LAMP[k] for k in s.LAMP if k in g and k not in al]
+    def left(s, st):  # какая доля подсветки осталась
+        if not hasattr(s, 'fr'):
+            g = json.load(open(f'{LM}/apt.json', encoding='utf8')); b = open(f'{LM}/apt.bin', 'rb').read(); im = Image.new('L', (s.R // 2, s.R // 2), 0); dr = ImageDraw.Draw(im); Z = {'kit': 'liv', 'out': 'liv'}; s.zn = ['', 'bed', 'bath', 'hall', 'liv', 'log', 'ice']
+            for m in g['meshes']:
+                if m.get('lm') != 1: continue
+                L = np.frombuffer(b, np.uint16, m['vc'] * 2, m['l']).reshape(-1, 2) / 65535 * (s.R // 2) - .5; X = np.frombuffer(b, np.uint32 if m['w'] == 4 else np.uint16, m['ic'], m['i']).reshape(-1, 3).astype(np.int64); c = s.zn.index(Z.get(m['room'], m['room']))
+                for t in L[X].reshape(-1, 6).tolist(): dr.polygon(t, fill=c, outline=c)
+            f = cv2.resize(np.asarray(Image.open(f'{LM}/fr_L_2048.webp').convert('RGB')), (s.R, s.R), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255; s.room_ = s.at2(np.asarray(im)); s.fr = np.stack([np.maximum(1 - f[..., 0] - f[..., 1], 0), f[..., 0], f[..., 1]], -1)
+        o = np.ones((s.R, s.R), np.float32)
+        for z, g in s.lost(st): k = s.room_ == s.zn.index(z); o[k] -= s.fr[..., g][k]
+        return np.maximum(o, .03)
     def load(s, st):
+        if getattr(s, 'last', ('',))[0] != st: s.last = st, s.load_(st)
+        v, m, e = s.last[1]; return v.copy(), m, e
+    def load_(s, st):
+        v, m, e = s.read(st)
+        if KEY == 'L' and s.a == 1 and s.lost(st): j = json.load(open(f'{LM}/L.json')); l = np.expm1(np.maximum(v[..., 1], 0) / 255 * j['K']) * j['eps'] / s.left(st); v[..., 1] = np.log1p(np.minimum(l, j['max']) / j['eps']) / j['K'] * 255
+        return v, m, e
+    def read(s, st):
         z = np.load(f'{SRC}/E_{st}@{s.a}_{KEY}.npz'); R = s.R; i = z['i']; v = np.zeros((R * R, CH), np.float32); v[i] = z['v'].astype(np.float32) / 16; m = np.zeros(R * R, bool); m[i] = True; e = np.zeros(R * R, bool); e[i] = np.unpackbits(z['s'])[:len(i)] > 0; return v.reshape(R, R, CH), m.reshape(R, R), e.reshape(R, R)
     def base(s, st):
         r = REF(st)
@@ -96,16 +116,21 @@ class Atlas:
         opt = []
         for g in gs:
             W = s.cut(s.own(g)[0], t, 8).reshape(-1, 4).astype(np.int64); w = W[:, 2] / 255.; both = W[:, 3] == 1; ids = GI[g]; ok = np.array([i < len(ids) and (g == 'n' or ids[i] in okk[g]) for i in range(256)]); a, b = ok[W[:, 0]], ok[W[:, 1]]; opt.append([(np.where(both, 65536 + W[:, 0] * 256 + W[:, 1], W[:, 0]), np.where(both, a & b, a * w)), (W[:, 1], np.where(both, 0, b * (1 - w)))])
-        C = []; P = []
-        for ch in itertools.product((0, 1), repeat=len(gs)): C.append(np.stack([opt[i][j][0] for i, j in enumerate(ch)], -1)); P.append(np.prod([opt[i][j][1] for i, j in enumerate(ch)], 0))
-        C, P = np.stack(C, 1), np.stack(P, 1); n, q, f = C.shape; uq, inv = np.unique(C.reshape(-1, f), axis=0, return_inverse=True); inv = inv.reshape(n, q); lists = []; good = np.zeros(len(uq), bool)
+        if len(gs) < 3:
+            C = []; P = []
+            for ch in itertools.product((0, 1), repeat=len(gs)): C.append(np.stack([opt[i][j][0] for i, j in enumerate(ch)], -1)); P.append(np.prod([opt[i][j][1] for i, j in enumerate(ch)], 0))
+            C, P = np.stack(C, 1), np.stack(P, 1)
+        else:  # групп много: лучшая комбинация и та, где заменена самая спорная вещь
+            f = [[np.where(o[1][1] > o[0][1], o[1][q], o[0][q]) for q in (0, 1)] + [np.where(o[1][1] > o[0][1], o[0][q], o[1][q]) for q in (0, 1)] for o in opt]; ra = np.stack([x[3] / np.maximum(x[1], 1e-6) for x in f], -1); jx = ra.argmax(1); C0 = np.stack([x[0] for x in f], -1); P0 = np.prod([x[1] for x in f], 0); C1 = np.stack([np.where(jx == i, x[2], x[0]) for i, x in enumerate(f)], -1); C, P = np.stack([C0, C1], 1), np.stack([P0, P0 * ra.max(1)], 1)
+        n, q, f = C.shape; M = C.reshape(-1, f); code = np.zeros(len(M), np.int64)
+        for i in range(f): v, inv = np.unique(M[:, i], return_inverse=True); code = code * len(v) + inv
+        _, fi, inv = np.unique(code, return_index=True, return_inverse=True); uq = M[fi]; inv = inv.reshape(n, q); lists = []; good = np.zeros(len(uq), bool)
         for i, row in enumerate(uq.tolist()):
             L = []
             for g, c in zip(gs, row): L += [GI[g][c]] if c < 256 and c < len(GI[g]) else [GI[g][x] for x in ((c - 65536) >> 8, (c - 65536) & 255) if x < len(GI[g])] if c >= 65536 else [None]
             if gs == ('n',) and L[0]: L = L[0]
             good[i] = None not in L and len(L) > 0 and not any(q_ in L for k in L if '~' not in k for q_ in kin(k)[1:]); lists.append(tuple(sorted(set(L))) if good[i] else None)
-        P = P * good[inv]; o = np.argsort(-P, 1)[:, :2]; o = np.concatenate([o, o], 1)[:, :2]; p = np.take_along_axis(P, o, 1); c = np.take_along_axis(inv, o, 1)
-        if q < 2: p[:, 1] = 0
+        P = P * good[inv]; o = np.argsort(-P, 1)[:, :2]; p = np.take_along_axis(P, o, 1); c = np.take_along_axis(inv, o, 1)
         w = p[:, 0] / np.maximum(p.sum(1), 1e-9); dead = p[:, 0] <= 1e-4; c0 = np.where(dead, -1, c[:, 0]); c1 = np.where(dead | (p[:, 1] <= 1e-3), -1, c[:, 1]); w = np.where(c1 < 0, 1., w); return np.stack([c0, c1], -1).reshape(-1, 8, 8, 2).astype(np.int32), w.reshape(-1, 8, 8).astype(np.float32), lists
     def share(s, u, W):  # доля поправки u в состоянии, где изменились вещи W
         c, w, L = s.U[u]['c'], s.U[u]['w'], s.U[u]['L']; on = np.array([l is not None and all(k in W for k in l) for l in L] + [False]); return on[c[..., 0]] * w + on[c[..., 1]] * (1 - w)

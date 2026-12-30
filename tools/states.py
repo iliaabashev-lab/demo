@@ -35,7 +35,7 @@ class States:
         s.new = {'va': ['sofa~1', 'night0~1', 'night1~1', 'pend~1', 'tree~1'], 'vb': ['table~1', 'stool0~1', 'stool1~1', 'pend~2', 'chair~1', 'bed~1', 'basin~1', 'sink~1'], 'vc': ['table~2', 'bar~1', 'wash~1', 'sconce0~1', 'sconce1~1', 'throw_bed~1'] + sorted(k for k in s.alts if re.match(r'pil\d+~1$', k))}
         assert set(sum(s.new.values(), [])) | s.rug1 == s.alts, s.alts ^ (set(sum(s.new.values(), [])) | s.rug1)
         # Соседи, которые в прошлом расчёте попали в одну группу, разведены; сочетания групп считаются честно, а не складываются
-        s.cls.update(g0=['bed', 'table'], g3=['shelf_bed', 'stool0', 'tab_log'], g4=['stool1', 'tree'], b9=sorted(s.big))
+        s.cls.update(g0=['bed', 'table'], g3=['shelf_bed', 'stool0', 'tab_log'], g4=['stool1', 'tree'], b9=sorted(s.big), s3=['orb1'])  # orb1 стоит на полке из той же группы, поэтому посчитан отдельно
         s.names = ['base', 'open', 's0', 's1', 's2', 'b0', 'b1', 'b2', 'n', 'i0', 'i1', 'i2', 'i9', 'm9', 'va', 'vb', 'vc', 'xa', 'xb', 'xc', 'lamp']
     def vol(s, k): b = s.I[k]['b']; return (b[3] - b[0]) * (b[4] - b[1] + .05) * (b[5] - b[2])
     def desc(s, k): return {k}.union(*[s.desc(q) for q in s.kids.get(k, [])])

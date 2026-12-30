@@ -19,7 +19,7 @@ if GR == 'n':  # комнаты: в пустой квартире последн
         D[:, 3] = -D[:, [0, 1, 2, 4]].min(1); o = np.argsort(D, 1)[:, :2]; v = np.take_along_axis(D, o, 1); w = .5 + .5 * ss((v[:, 1] - v[:, 0]) / .5); W = np.stack([o[:, 0], o[:, 1], np.round(w * 255), np.zeros(len(c))], 1).astype(np.uint8)
         np.savez_compressed(f'out/O_n@{a}.npz', c=c, d=np.zeros(len(c), np.uint8), **{k: W for k in 'ASBLC'})
     json.dump([[k for k in sorted(S.big | S.small) if not I[k].get('par') and room(k) == r] for r in range(5)], open('out/O_n.json', 'w')); sys.exit()
-IDS = S.new[GR] if GR[0] == 'v' else S.changed(GR) if GR[0] == 'x' else S.cls[GR]; REACH = S.reach(GR); PARTS = [({k} | S.old(k)) if GR[0] == 'v' else S.desc(k) for k in IDS]
+IDS = S.new[GR] if GR[0] == 'v' else S.changed(GR) if GR[0] == 'x' else S.cls[GR]; IDS = [k for k in IDS if not any(k != q and k in S.desc(q) for q in IDS)]; REACH = S.reach(GR); PARTS = [({k} | S.old(k)) if GR[0] == 'v' else S.desc(k) for k in IDS]
 who = np.full(G.N, -1, np.int16)
 for j, p in enumerate(PARTS): who[G.isin(p)] = j
 GV = G.T['p'][who >= 0].astype(np.float32); GW = who[who >= 0]; fix = ~G.isin(S.rm | S.alts) & (G.kind != 1) & (G.cls < 5); SV = G.T['p'][fix].astype(np.float32); AREA = [max((lambda e: float(e[0] * e[1] + e[1] * e[2] + e[0] * e[2]) / 3)(np.array(I[k]['b'][3:]) - np.array(I[k]['b'][:3])), 1e-4) for k in IDS]
