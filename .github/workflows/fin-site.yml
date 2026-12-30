@@ -1,7 +1,8 @@
 name: fin-site
-on: { push: { branches: [bake-338], paths: ['fin/site.json'] } }
+on:
+  push: { branches: [bake-338], paths: ['fin/site.json'] }
+  workflow_call: { inputs: { run: { type: string } } }
 permissions: { contents: write, actions: read }
-concurrency: { group: fin-site, cancel-in-progress: true }
 jobs:
   site:
     runs-on: ubuntu-latest
@@ -10,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: cfg, sparse-checkout: fin }
       - id: q
-        run: python3 -c "import json;d=json.load(open('cfg/fin/site.json'));print('run='+str(d['run']));print('site='+str(d['site']))" >> $GITHUB_OUTPUT && mv cfg /tmp/cfg
+        run: python3 -c "import json;d=json.load(open('cfg/fin/site.json'));print('run='+('${{ inputs.run }}' or str(d['run'])));print('site='+str(d['site']))" >> $GITHUB_OUTPUT && mv cfg /tmp/cfg
       - uses: actions/checkout@v4
         with: { ref: main, sparse-checkout: kv-339 }
       - uses: actions/checkout@v4
@@ -26,6 +27,6 @@ jobs:
             L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_*.webp $L/; cp /tmp/p/p_*.webp $L/
             python3 -c "import json;d={};[d.update(json.load(open(f'/tmp/p/pt_{k}.json'))) for k in 'ASBLC'];json.dump(d,open('$L/pt.json','w'),separators=(',',':'))"
             (cd /tmp/kv-src && npm ci --no-audit --no-fund --silent && mkdir -p dist && OUT=/tmp/site node tools/pack.mjs build_t22 lm_t22 --one | head -5 | tee /tmp/rep/pack.txt)
-            git checkout -q -b next && rm -rf kv-339 && mv /tmp/site kv-339 && git add -A kv-339 && git commit -qm "Квартира 3D: свет для сочетаний вещей посчитан честно" && git push -qf origin next:kv-next-f${{ github.run_number }}
+            git checkout -q -b next && rm -rf kv-339 && mv /tmp/site kv-339 && git add -A kv-339 && git commit -qm "Квартира 3D: свет для сочетаний вещей посчитан честно" && git push -qf origin next:kv-next-${{ inputs.run && 'f' || 's' }}${{ github.run_number }}
           fi
-          git checkout -q --orphan one && git rm -rqf --cached . > /dev/null; mkdir -p one; cp /tmp/rep/* one/; [ -f /tmp/kv-src/dist/kvartira.html ] && split -b 90m /tmp/kv-src/dist/kvartira.html one/part_; git add --sparse -f one && git commit -qm "Отчёт и один файл" && git push -qf origin one:kv-one-f${{ github.run_number }}
+          git checkout -q --orphan one && git rm -rqf --cached . > /dev/null; mkdir -p one; cp /tmp/rep/* one/; [ -f /tmp/kv-src/dist/kvartira.html ] && split -b 90m /tmp/kv-src/dist/kvartira.html one/part_; git add --sparse -f one && git commit -qm "Отчёт и один файл" && git push -qf origin one:kv-one-${{ inputs.run && 'f' || 's' }}${{ github.run_number }}

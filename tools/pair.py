@@ -32,7 +32,7 @@ def area(n):
         a, b = i * T / n, (i + 1) * T / n
         for j in range(T): M[i, j] = max(0, min(b, j + 1) - max(a, j)) / (b - a)
     return M
-AR = {12: area(12), 8: area(8)}; BY = np.tile((np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16, (4, 4)); PT = {}; ex = ThreadPoolExecutor(os.cpu_count()); jobs = []; tot = {}
+AR = {12: area(12), 8: area(8)}; UP = np.array([[max(0, 1 - abs(min(max((i + .5) / 2 - .5, 0), 7) - j)) for j in range(8)] for i in range(T)], np.float32); BY = np.tile((np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16, (4, 4)); PT = {}; ex = ThreadPoolExecutor(os.cpu_count()); jobs = []; tot = {}
 blur = lambda v, s: cv2.GaussianBlur(v, (0, 0), s)
 class Atlas:
     def __init__(s, a):
@@ -46,6 +46,11 @@ class Atlas:
         if a == 2:  # основа второго атласа складывается так же, как в расчёте: ковры, открытые шкафы, предметы на замену
             G = Geo(S); src = open('tools/finish_state.py', encoding='utf8').read(); i = src.index('def raster('); ns = {'np': np}; exec(src[i:src.index('\nss = ', i)], ns); s.addm = {}
             for v in ('va', 'vb', 'vc'): k = G.isin(S.new[v]) & G.at2 & (G.cls < 3); t = ns['raster'](G.T['uv'][k].astype(np.float64) / 65535 * R, R); z = np.zeros((R, R), bool); z[t[4], t[3]] = True; s.addm[v] = z
+            s.selfid = {}
+            for v in ('va', 'vb', 'vc'):
+                z = np.full((R, R), 255, np.uint8)
+                for j, q_ in enumerate(GI.get(v, [])): k = G.isin(({q_} | set(S.desc(q_))) & set(S.new[v])) & G.at2 & (G.cls < 3); t = ns['raster'](G.T['uv'][k].astype(np.float64) / 65535 * R, R) if k.any() else None; (z.__setitem__((t[4], t[3]), j) if t is not None else None)
+                s.selfid[v] = z.reshape(s.N, 2, s.N, 2).min((1, 3)).ravel()
             if KEY == 'L':  # задняя стенка шкафа прихожей: луч подсветки сквозь щель открытой двери, tools/spot.py
                 k = G.isin(['hall_w']) & G.at2 & (np.ptp(G.T['p'][..., 2], axis=1) < .004) & (np.abs(G.T['p'][..., 2].mean(1) - 3.85) < .006); q = G.T[k]; t, B, C, x, y = ns['raster'](q['uv'].astype(np.float64) / 65535 * R, R); w = lambda c: q['p'][t, 0, c] * (1 - B - C) + q['p'][t, 1, c] * B + q['p'][t, 2, c] * C; X, Y = w(0), w(1); z = (X > 5.5) & (X < 6.06) & (Y > 1.3) & (Y < 1.64); s.spot = np.zeros((R, R), bool); s.spot[y[z], x[z]] = True; log('пятно в шкафу', int(s.spot.sum()))
             del G
@@ -108,7 +113,9 @@ class Atlas:
         return w
     def own(s, g):
         if g not in s.O:
-            z = np.load(f'{SRC}/O_{g}@{s.a}.npz'); W = np.full((s.N * s.N, 4), 255, np.uint8); W[:, 3] = 0; W[z['c']] = z[KEY]; d = np.full(s.N * s.N, 255, np.uint8); d[z['c']] = z['d']; no = W[:, 0].reshape(s.N, s.N) == 255; on = np.zeros(s.N * s.N, bool); on[z['c']] = True; dd, (iy, ix) = distance_transform_edt(~on.reshape(s.N, s.N), return_indices=True); W = W.reshape(s.N, s.N, 4)[iy, ix]; W[dd > 5] = (255, 255, 255, 0); d = d.reshape(s.N, s.N)[iy, ix]; s.O[g] = W, d
+            z = np.load(f'{SRC}/O_{g}@{s.a}.npz'); W = np.full((s.N * s.N, 4), 255, np.uint8); W[:, 3] = 0; W[z['c']] = z[KEY]; d = np.full(s.N * s.N, 255, np.uint8); d[z['c']] = z['d']; no = W[:, 0].reshape(s.N, s.N) == 255; on = np.zeros(s.N * s.N, bool); on[z['c']] = True
+            if s.a == 2 and g in s.selfid: f = s.selfid[g]; k = f != 255; W[k] = np.stack([f[k], f[k] * 0 + 255, f[k] * 0 + 255, f[k] * 0], 1); on |= k
+            dd, (iy, ix) = distance_transform_edt(~on.reshape(s.N, s.N), return_indices=True); W = W.reshape(s.N, s.N, 4)[iy, ix]; W[dd > 5] = (255, 255, 255, 0); d = d.reshape(s.N, s.N)[iy, ix]; s.O[g] = W, d
         return s.O[g]
     def tiles(s, D, th): R, G = s.R, s.G; q = D[..., :CH]; return np.flatnonzero((np.abs(q).max(-1).reshape(G, T, G, T).max((1, 3)) >= th).ravel())
     def cut(s, X, t, n=T): ty, tx = np.divmod(t, s.G); return np.stack([X[y * n:y * n + n, x * n:x * n + n] for y, x in zip(ty.tolist(), tx.tolist())]) if len(t) else np.zeros((0, n, n) + X.shape[2:], X.dtype)
@@ -154,7 +161,9 @@ class Atlas:
     def add(s, st, D, m, th, base=None):
         gs = parts(st) if st != 'n' else ('n',); t = s.tiles(D, th)
         if not len(t): log(st, s.a, 'пусто'); return
-        c, w, L = s.combos(gs, t, allowed(st) if st != 'n' else {}, st); x = s.cut(D, t).astype(np.float16); dead = np.kron(c[..., 0] < 0, np.ones((1, 2, 2), bool)); x[dead] = 0; k = np.nonzero(np.abs(x[..., :CH]).max((1, 2, 3)) >= th)[0]; s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
+        c, w, L = s.combos(gs, t, allowed(st) if st != 'n' else {}, st); x = s.cut(D, t).astype(np.float16); dead = np.kron(c[..., 0] < 0, np.ones((1, 2, 2), bool)); x[dead] = 0; k = np.nonzero(np.abs(x[..., :CH]).max((1, 2, 3)) >= th)[0]
+        if not len(k): log(st, s.a, 'пусто'); return
+        s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
     def total(s, st, skip=()):  # что соберётся в телефоне из уже готовых поправок
         W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) if st != 'n' else None
         for u, q in s.U.items():
@@ -165,16 +174,20 @@ class Atlas:
     def run(s):
         for g in ONE:
             if not have(g, s.a) or not os.path.exists(f'{SRC}/O_{g}@{s.a}.npz'): continue
-            D, m = s.diff(g, False); r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); D *= s.at2(f.astype(np.float32))[..., None]; s.spotfix(g, D); s.pads(D); s.add(g, D, m, .75)
+            D, m = s.diff(g, False); r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); D *= s.at2(f.astype(np.float32))[..., None]; s.spotfix(g, D); s.calm(D, .7); s.pads(D); s.add(g, D, m, .75)
         for st in MULTI:
             if not have(st, s.a) or any(p not in GI for p in parts(st)): continue
-            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = blur(np.abs(q[..., :CH]).max(-1), 2.); q *= ss((am - 1.) / 2.)[..., None]; q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
+            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = blur(np.abs(q[..., :CH]).max(-1), 2.); q *= ss((am - 1.) / 2.)[..., None]; s.calm(q, 1.); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
             if st in s.U: s.check(st, 'после поправки', D - s.total(st), m, st)
-        if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = blur(np.abs(q[..., :CH]).max(-1), 2.5); q *= ss((am - 1.2) / 2.5)[..., None]; q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
+        if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = blur(np.abs(q[..., :CH]).max(-1), 2.5); q *= ss((am - 1.2) / 2.5)[..., None]; s.calm(q, 1.); q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
         for u in list(s.U): s.save(u)
+        log('плавных плиток', s.cnt[0], 'из', s.cnt[1])
     def check(s, st, what, q, m, name):
         e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}')
     def heat(s, st, q, e): v = np.where(e, np.clip(q[..., 0 if CH == 1 else 1] * 5 + 128, 1, 255), 0).astype(np.uint8); Image.fromarray(v[::3, ::3]).save(f'out/err_{KEY}_{st}.jpg', quality=70)
+    def calm(s, D, lo):  # рябь расчёта в поправке не хранится: где отклонение от плавного света меньше порога, остаётся плавный свет
+        if not hasattr(s, 'fw'): s.fw = np.maximum(blur(s.full.astype(np.float32), 2.5), 1e-3)
+        for c in range(CH): v = D[..., c]; b = blur(v * s.full, 2.5) / s.fw; g = ss((blur(np.abs(v - b), 2.) - lo) / (lo * 1.3)); D[..., c] = np.where(s.full, b + (v - b) * g, 0)
     def pads(s, D): D[s.pad] = D[s.pn]
     def spotfix(s, st, D):
         if s.a == 2 and KEY == 'L' and st[0] == 'i': U = s.spot; K = s.full & ~(cv2.dilate(U.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0); D[U] = 0; s.fill(D, U, K)
@@ -190,13 +203,18 @@ class Atlas:
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
-            for j, (ix, us) in enumerate(chunks(ix, c)):
-                key = f'{nm}-{name}{j or ""}' if name or j else nm; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(w[ix] * 255).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes())
-                for z in ((16, 12, 8) if a == 1 else (16,)):
+            v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
+            if a == 1: C = s.corr(16); er += v[..., CH:] * np.stack([C[y * T:y * T + T, xx * T:xx * T + T] for y, xx in zip(*np.divmod(t[ix], s.G))])
+            soft = ((er ** 2).mean((1, 2)).max(-1) < .85 ** 2) & (np.abs(er).max((1, 2, 3)) < 3.5) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
+            for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c))]:
+                key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(w[ix] * 255).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes())
+                if easy:
+                    d = np.clip(np.round(128 + 2 * np.einsum('ij,njkc,lk->nilc', AR[8], x[ix][..., :CH], AR[8], optimize=True)), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((8, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_8')))
+                for z in () if easy else ((16, 12, 8) if a == 1 else (16,)):
                     v = x[ix] if z == 16 else np.einsum('ij,njkc,lk->nilc', AR[z], x[ix], AR[z], optimize=True); d = v[..., :CH]
                     if a == 1: C = s.corr(z); d = d + v[..., CH:] * np.stack([C[y * z:y * z + z, xx * z:xx * z + z] for y, xx in zip(*np.divmod(t[ix], s.G))])
                     d = np.clip(np.floor(128 + d / 2 + BY[None, :z, :z, None]), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((256 * z if a == 1 else 2048, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_{256 * z if a == 1 else 2048}')))
-                jobs.append((0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W'))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], t=np.diff(t[ix], prepend=0).tolist(), h=H.hexdigest()[:8], **({'x': 1} if u[0] == 'x' else {}))
+                jobs.append((0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W'))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], t=np.diff(t[ix], prepend=0).tolist(), h=H.hexdigest()[:8], **({'x': 1} if u[0] == 'x' else {}), **({'q': 1} if easy else {}))
 def chunks(ix, c):  # в одном листе не больше 250 сочетаний
     o = [ix]
     while o:
@@ -207,7 +225,7 @@ RN = ['bed', 'bath', 'hall', 'liv', 'log']
 def room(k):
     b = I[k]['b']; x, z = (b[0] + b[3]) / 2, (b[2] + b[5]) / 2; return 4 if x < 1.12 and z > 3.1 else 1 if z < 2.15 and x > 4.3 else 0 if x < 4.3 and z < 3.2 else 2 if z < 3.95 and x > 4.3 else 3
 def sheet(x, cols, rows, name):
-    n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), 255 if name.endswith('_W') else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); p = f'out/{name}.webp'; Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o).save(p, lossless=True, quality=70, method=4); return os.path.getsize(p)
+    n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), 255 if name.endswith('_W') else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); p = f'out/{name}.webp'; Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o).save(p, lossless=True, quality=90, method=5); return os.path.getsize(p)
 for a in (1, 2): Atlas(a).run()
 for r, j in jobs: tot[r] = tot.get(r, 0) + j.result()
 json.dump(PT, open(f'out/pt_{KEY}.json', 'w'), separators=(',', ':')); log({k: f'{v/1e6:.2f} МБ' for k, v in tot.items()}, 'частей', len(PT))
