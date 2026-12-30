@@ -1,0 +1,48 @@
+name: fin-exact
+on: { push: { branches: [bake-338], paths: ['fin/exact.json'] } }
+permissions: { contents: write, actions: read }
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: { st: '${{ steps.q.outputs.st }}', own: '${{ steps.q.outputs.own }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: q
+        run: python3 -c "import json;d=json.load(open('fin/exact.json'));print('st='+json.dumps(d['states']));print('own='+json.dumps(d['own']))" >> $GITHUB_OUTPUT
+  exact:
+    needs: list
+    if: ${{ needs.list.outputs.st != '[]' }}
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { st: '${{ fromJson(needs.list.outputs.st) }}' } }
+    env: { GH_TOKEN: '${{ github.token }}', ST: '${{ matrix.st }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          pip install -q "numpy<2" scipy pillow; mkdir raw oidn; curl -sL https://github.com/RenderKit/oidn/releases/download/v2.3.0/oidn-2.3.0.x86_64.linux.tar.gz | tar xz -C oidn --strip-components 1
+          case $ST in base) P='raw-base-*-[12]';; i[012]) P='raw-i0-i1-i2-*';; x?) P='raw-xa-xb-xc-*';; i?_i?) P='raw-i0_i1-*';; *) P="raw-$ST-*";; esac
+          for r in $(python3 -c "import json;print(*json.load(open('fin/exact.json'))['raw'])"); do rm -rf t; for q in "$P" $([ $ST = m9 ] && echo 'raw-s1-m9-*'); do gh run download $r -R $GITHUB_REPOSITORY -p "$q" -D t 2>/dev/null || true; done; [ -d t ] && find t -name '*.npz' -exec mv -f {} raw/ \;; done
+          ls raw | grep "^$ST\." ; python tools/exact.py $ST raw 2>&1 | tee log.txt; ls -la out; ls out/E_* > /dev/null || { echo "::error::$(ls raw | tr '\n' ' ') $(tail -c 1500 log.txt | tr '\n' '~')"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'EA-${{ matrix.st }}', path: 'out/E_*_A.npz', compression-level: 0, retention-days: 6, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'ES-${{ matrix.st }}', path: 'out/E_*_S.npz', compression-level: 0, retention-days: 6, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'EB-${{ matrix.st }}', path: 'out/E_*_B.npz', compression-level: 0, retention-days: 6, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'EL-${{ matrix.st }}', path: 'out/E_*_L.npz', compression-level: 0, retention-days: 6, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'EC-${{ matrix.st }}', path: 'out/E_*_C.npz', compression-level: 0, retention-days: 6, if-no-files-found: ignore }
+  own:
+    needs: list
+    if: ${{ needs.list.outputs.own != '[]' }}
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { g: '${{ fromJson(needs.list.outputs.own) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -q "numpy<2" scipy embreex && python tools/own.py ${{ matrix.g }} 2>&1 | tee log.txt; test -s out/O_${{ matrix.g }}.json || { echo "::error::$(tail -c 1500 log.txt | tr '\n' '~')"; exit 1; }; echo "::notice::$(tail -c 900 log.txt | tr '\n' '~')"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'O-${{ matrix.g }}', path: out, compression-level: 0, retention-days: 6 }
