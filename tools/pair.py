@@ -100,10 +100,13 @@ class Atlas:
         w = (kn | un).astype(np.float32); up = lambda v: cv2.resize(v, (R, R), interpolation=cv2.INTER_LINEAR); wn = up(w); z = U & (np.repeat(np.repeat(un, 4, 0), 4, 1) | (wn > .3))
         for c in range(D.shape[2]): f = up(np.ascontiguousarray(X[..., c] * w)) / np.maximum(wn, 1e-3); D[..., c][z] = f[z]
         return D
+    def force(s, q, k):
+        w = np.maximum(blur(k.astype(np.float32), 3.), 1e-3); w1 = np.maximum(blur(k.astype(np.float32), 1.5), 1e-3); f = lambda v: np.maximum(np.abs(blur(v * k, 3.)) / w, .45 * blur(np.abs(v) * k, 1.5) / w1)
+        return f(q[..., 0]) if CH == 1 else np.maximum(f(q[..., 1]), .4 * np.maximum(f(q[..., 0]), f(q[..., 2])))
     # насколько состояние отличается от готовой карты; последний слой — где итог должен совпасть с расчётом точно
     def diff(s, st, many):
         cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB, 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); seen = m & eE
-        lo, hi = (1., 2.6) if many else (.6, 1.8); am = blur(amp * seen, 2.) / np.maximum(blur(seen.astype(np.float32), 2.), 1e-3); g = ss((am - lo) / (hi - lo)); z = ss((am - 2) / 4); op = cv2.dilate((seen & ~eB).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; op &= seen; soft = np.maximum(blur(op.astype(np.float32), 1.5), op); z = np.maximum(z, soft); g = np.maximum(g, soft)
+        g = 1 if many else ss((s.force(c, seen) - .7) / 1.1); am = blur(amp * seen, 2.) / np.maximum(blur(seen.astype(np.float32), 2.), 1e-3); z = ss((am - 2) / 4); op = cv2.dilate((seen & ~eB).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0; op &= seen; soft = np.maximum(blur(op.astype(np.float32), 1.5), op); z = np.maximum(z, soft); g = np.maximum(g, soft) * np.ones_like(soft)
         if KEY == 'S': g = np.maximum(g * (cv2.dilate(amp * seen, np.ones((5, 5), np.uint8)) > 3), op)
         if s.a == 2 and REF(st) == 'open' or s.a == 2 and st[0] == 'x': z = np.where(op, 1, z * 0) if st[0] == 'x' else z
         D = np.zeros((s.R, s.R, CH + 1), np.float32); D[..., :CH] = c * g[..., None] + (cB - s.new) * z[..., None]; D[..., CH] = z; D[~seen] = 0; U = m & ~eE; D = s.fill(D, U, seen); return D, m
@@ -126,11 +129,19 @@ class Atlas:
         no = s.cf & ~live
         if not no.any(): return np.ones((s.N, s.N), np.float32)
         d, (iy, ix) = distance_transform_edt(~no, return_indices=True); return ss((np.where(s.cl[iy, ix] == s.cl, d, 99) - .5) / 8).astype(np.float32)
+    def selves(s, st):
+        gs = parts(st); vs = [g for g in gs if g[0] == 'v']
+        if s.a != 2 or len(gs) != 2 or not vs or st == 'n': return None
+        al = allowed(st); ix = np.full(s.N * s.N, 255, np.uint8); o = []
+        for v in vs:
+            for j, k in enumerate(GI[v]): ix[s.selfid[v] == j] = len(o); L = [q for g in gs if g != v for q in sorted(al[g]) if room(q) == room(k)]; o.append(tuple(sorted({k, *(q if '~' in q else '^' + q for q in L)})) if L and k in al[v] else None)
+        return ix.reshape(s.N, s.N), o
     def rooms(s, st):  # крупные вещи и полные наборы: свет, который меняется во всей комнате, включается, когда из неё убрано всё перечисленное
         gs = parts(st)
+        if any(g[0] == 'v' for g in gs): return s.selves(st)
         if st == 'n' or not (st in ALIAS or all(g[0] in 'gb' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
         W = sorted(wants(st)); o = []
-        for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple('^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else None)
+        for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple('^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else tuple('^' + k for k in W) if st in ALIAS else None)
         return s.own('n')[0][..., 0], o
     # чьё сочетание отвечает за клетку: две самые вероятные комбинации вещей и доля первой
     def combos(s, gs, t, okk, st=None):
@@ -174,12 +185,12 @@ class Atlas:
     def run(s):
         for g in ONE:
             if not have(g, s.a) or not os.path.exists(f'{SRC}/O_{g}@{s.a}.npz'): continue
-            D, m = s.diff(g, False); r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); D *= s.at2(f.astype(np.float32))[..., None]; s.spotfix(g, D); s.calm(D, .7); s.pads(D); s.add(g, D, m, .75)
+            D, m = s.diff(g, False); r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); D *= s.at2(f.astype(np.float32))[..., None]; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.)
         for st in MULTI:
             if not have(st, s.a) or any(p not in GI for p in parts(st)): continue
-            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = blur(np.abs(q[..., :CH]).max(-1), 2.); q *= ss((am - 1.) / 2.)[..., None]; s.calm(q, 1.); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
+            D, m = s.diff(st, True); s.spotfix(st, D); X = s.total(st); q = D - X; s.check(st, 'сумма частей', q, m, st); q *= s.fade(st, m)[..., None]; am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add(st, q, m, 1.5)
             if st in s.U: s.check(st, 'после поправки', D - s.total(st), m, st)
-        if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = blur(np.abs(q[..., :CH]).max(-1), 2.5); q *= ss((am - 1.2) / 2.5)[..., None]; s.calm(q, 1.); q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
+        if have('n', s.a): D, m = s.diff('n', True); q = D - s.total('n'); s.check('n', 'сумма частей', q, m, 'n'); am = s.force(q, s.full); q *= ss((am - 1.) / 1.6)[..., None]; s.calm(q, 1.3); q[~s.full] = 0; s.pads(q); s.add('n', q, m, 1.5); s.check('n', 'после поправки', D - s.total('n'), m, 'n')
         for u in list(s.U): s.save(u)
         log('плавных плиток', s.cnt[0], 'из', s.cnt[1])
     def check(s, st, what, q, m, name):
@@ -203,11 +214,11 @@ class Atlas:
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
-            v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
+            lim = 1. if len(parts(u)) == 1 else 1.2; v = x[ix]; q8 = np.einsum('ij,njkc,lk->nilc', AR[8], v[..., :CH], AR[8], optimize=True); er = v[..., :CH] - np.einsum('ij,njkc,lk->nilc', UP, q8, UP, optimize=True)
             if a == 1: C = s.corr(16); er += v[..., CH:] * np.stack([C[y * T:y * T + T, xx * T:xx * T + T] for y, xx in zip(*np.divmod(t[ix], s.G))])
-            soft = ((er ** 2).mean((1, 2)).max(-1) < .85 ** 2) & (np.abs(er).max((1, 2, 3)) < 3.5) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
+            soft = ((er ** 2).mean((1, 2)).max(-1) < lim ** 2) & (np.abs(er).max((1, 2, 3)) < 4.5 * lim) & (np.abs(q8).max((1, 2, 3)) < 62); s.cnt = getattr(s, 'cnt', np.zeros(2, int)) + [int(soft.sum()), len(ix)]
             for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c))]:
-                key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(w[ix] * 255).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes())
+                key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(np.round(w[ix] * 16) * 255 / 16).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes())
                 if easy:
                     d = np.clip(np.round(128 + 2 * np.einsum('ij,njkc,lk->nilc', AR[8], x[ix][..., :CH], AR[8], optimize=True)), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((8, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_8')))
                 for z in () if easy else ((16, 12, 8) if a == 1 else (16,)):
