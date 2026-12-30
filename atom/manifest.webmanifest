@@ -1,0 +1,11 @@
+{
+  "name": "Ядро и орбита — атомный проект и космос СССР",
+  "short_name": "Ядро и орбита",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0F1317",
+  "theme_color": "#0F1317",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
