@@ -1,1 +1,1 @@
-{"raw": [52709102928], "states": ["s0_s1", "s0_s2", "s1_s2", "i0_i1", "i0_i2", "i1_i2", "va_g0", "va_b1", "va_b2", "va_g3", "va_g4", "vb_g0", "vb_b1", "vb_b2", "vb_g3", "vb_g4", "vc_b1", "vc_b2", "vc_g3", "vc_g4", "va_vb", "va_vc", "vb_vc"], "own": ["s0"]}
+{"raw": [52709102928], "states": [], "own": ["g0", "g3", "g4", "b1", "b2", "s0", "s1", "s2", "s3", "va", "vb", "vc", "i0", "i1", "i2", "xa", "xb", "xc", "n"]}

@@ -23,7 +23,7 @@ IDS = S.new[GR] if GR[0] == 'v' else S.changed(GR) if GR[0] == 'x' else S.cls[GR
 who = np.full(G.N, -1, np.int16)
 for j, p in enumerate(PARTS): who[G.isin(p)] = j
 GV = G.T['p'][who >= 0].astype(np.float32); GW = who[who >= 0]; fix = ~G.isin(S.rm | S.alts) & (G.kind != 1) & (G.cls < 5); SV = G.T['p'][fix].astype(np.float32); AREA = [max((lambda e: float(e[0] * e[1] + e[1] * e[2] + e[0] * e[2]) / 3)(np.array(I[k]['b'][3:]) - np.array(I[k]['b'][:3])), 1e-4) for k in IDS]
-n = 96; u = (np.arange(n) + .5) / n; ph = np.arange(n) * 2.399963; HEMI = np.stack([np.sqrt(u) * np.cos(ph), np.sqrt(u) * np.sin(ph), np.sqrt(1 - u)], 1).astype(np.float32); SUN = -np.array([.80, -.47, .27]); SUN /= np.linalg.norm(SUN)
+n = 384; u = (np.arange(n) + .5) / n; ph = np.arange(n) * 2.399963; HEMI = np.stack([np.sqrt(u) * np.cos(ph), np.sqrt(u) * np.sin(ph), np.sqrt(1 - u)], 1).astype(np.float32); SUN = -np.array([.80, -.47, .27]); SUN /= np.linalg.norm(SUN)
 # источники: (карта, точка, направление, сила, косинус края конуса)
 LT = []
 for y, z, w, h in [(1.58, 1.69, 1.48, 1.68), (1.80, 4.73, 2.30, 1.75)]:
@@ -65,7 +65,7 @@ def work(job):
         a = np.argsort(-s, 1)[:, :2]; a = np.concatenate([a, a], 1)[:, :2] if a.shape[1] < 2 else a; v = np.take_along_axis(s, a, 1)
         if K < 2: v[:, 1] = 0
         w = v[:, 0] / np.maximum(v.sum(1), 1e-9); w = .5 + .5 * ss((w - .5) / .4); o0 = np.where(v[:, 0] > 0, a[:, 0], 255); o1 = np.where((v[:, 1] > 0) & (w < .998), a[:, 1], 255); return np.stack([o0, o1, np.where(o1 == 255, 255, np.round(w * 255)), np.zeros(m)], 1).astype(np.uint8)
-    base = AO + .02 * prox
+    base = AO + .04 * prox
     for c in 'ABLC': out[c] = two(base + 2.5 * DI[c] / TO[c][:, None] * (TO[c] > .02)[:, None])
     one = np.zeros((m, K), np.float32); both = np.full((m, 2), 255, np.uint8); nb = np.zeros(m); lit = (Nn @ SUN) > .02; a = np.cross(SUN, [0, 1, 0]); a /= np.linalg.norm(a); b2 = np.cross(SUN, a)
     for da, db in ((0, 0), (.007, 0), (-.007, 0), (0, .007), (0, -.007)):
