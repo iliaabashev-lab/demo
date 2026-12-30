@@ -1,0 +1,31 @@
+name: fin-site
+on: { push: { branches: [bake-338], paths: ['fin/site.json'] } }
+permissions: { contents: write, actions: read }
+concurrency: { group: fin-site, cancel-in-progress: true }
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: cfg, sparse-checkout: fin }
+      - id: q
+        run: python3 -c "import json;d=json.load(open('cfg/fin/site.json'));print('run='+str(d['run']));print('site='+str(d['site']))" >> $GITHUB_OUTPUT && mv cfg /tmp/cfg
+      - uses: actions/checkout@v4
+        with: { ref: main, sparse-checkout: kv-339 }
+      - uses: actions/checkout@v4
+        with: { ref: kv-build, path: kvb, sparse-checkout: kv-src }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'P-*', path: p, merge-multiple: true, run-id: '${{ steps.q.outputs.run }}', github-token: '${{ github.token }}' }
+      - run: |
+          set -E; exec 3>&1; exec > /tmp/log.txt 2>&1; trap 'c="$BASH_COMMAND"; exec >&3 2>&1; echo "::error::$c ~ $(tail -c 2500 /tmp/log.txt | tr "\n" "~")"' ERR; du -sh p; df -h . | tail -1
+          git config user.name kv && git config user.email kv@localhost; mkdir -p /tmp/rep && cp p/rep_*.txt /tmp/rep/; mv p/err_*.jpg /tmp/rep/ || true; mv kvb/kv-src /tmp/kv-src; rm -rf kvb; mv p /tmp/p
+          if [ "${{ steps.q.outputs.site }}" = 1 ]; then
+            L=/tmp/kv-src/lm_t22; cp kv-339/[ABLCS]_*.webp kv-339/[ABLCS]2_2048.webp kv-339/door_*.webp kv-339/door.json kv-339/fr_*.webp $L/; cp /tmp/p/p_*.webp $L/
+            python3 -c "import json;d={};[d.update(json.load(open(f'/tmp/p/pt_{k}.json'))) for k in 'ASBLC'];json.dump(d,open('$L/pt.json','w'),separators=(',',':'))"
+            (cd /tmp/kv-src && npm ci --no-audit --no-fund --silent && mkdir -p dist && OUT=/tmp/site node tools/pack.mjs build_t22 lm_t22 --one | head -5 | tee /tmp/rep/pack.txt)
+            git checkout -q -b next && rm -rf kv-339 && mv /tmp/site kv-339 && git add -A kv-339 && git commit -qm "Квартира 3D: свет для сочетаний вещей посчитан честно" && git push -qf origin next:kv-next-f${{ github.run_number }}
+          fi
+          git checkout -q --orphan one && git rm -rqf --cached . > /dev/null; mkdir -p one; cp /tmp/rep/* one/; [ -f /tmp/kv-src/dist/kvartira.html ] && split -b 90m /tmp/kv-src/dist/kvartira.html one/part_; git add --sparse -f one && git commit -qm "Отчёт и один файл" && git push -qf origin one:kv-one-f${{ github.run_number }}
