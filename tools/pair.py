@@ -202,7 +202,16 @@ class Atlas:
         for u in list(s.U): s.save(u)
         log('плавных плиток', s.cnt[0], 'из', s.cnt[1])
     def check(s, st, what, q, m, name):
-        e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}')
+        e = s.load(st)[2] & m; v = np.abs(q[..., 0 if CH == 1 else 1])[e]; _ = s.heat(st, q, e) if what[0] == 'п' and s.a == 1 and st in ('b0', 'b9', 'm9', 'g0_s0', 'b1_s0', 'b0_b2') else 0; log('   ', st, s.a, what, 'среднее', round(float(v.mean()), 2), '99%', round(float(np.percentile(v, 99)), 1), '>8:', f'{float((v > 8).mean()):.4f}'); s.where(st, q, e) if what[0] == 'п' and (v > 8).mean() > .012 else 0
+    def where(s, st, q, e):  # у каких вещей поправка не дотянула и насколько там светло
+        v = np.abs(q[..., 0 if CH == 1 else 1]); E = s.load(st)[0][..., 0 if CH == 1 else 1]; bad = e & (v > 8); o = []
+        if s.a == 2: Z = [(GI[g][j], s.selfid[g] == j) for g in s.selfid for j in range(len(GI[g]))]
+        else: W = s.own('n')[0][..., 0]; Z = [(str(GI['n'][j][:2]), W.ravel() == j) for j in range(len(GI['n']))]
+        rest = np.ones(s.N * s.N, bool)
+        for k, z in Z + [('прочее', None)]:
+            z = rest if z is None else z; rest = rest & ~z if z is not rest else rest; m = s.at2(z.reshape(s.N, s.N)) & bad
+            if m.sum() > 400: o.append((int(m.sum()), k, round(float(q[..., 0 if CH == 1 else 1][m].mean()), 1), round(float(E[m].mean()), 1), round(float(s.new[..., 0 if CH == 1 else 1][m].mean()), 1)))
+        log('      где (точек, вещь, ошибка, расчёт, готовая карта):', sorted(o, reverse=True)[:8])
     def heat(s, st, q, e): v = np.where(e, np.clip(q[..., 0 if CH == 1 else 1] * 5 + 128, 1, 255), 0).astype(np.uint8); Image.fromarray(v[::3, ::3]).save(f'out/err_{KEY}_{st}.jpg', quality=70)
     def calm(s, D, lo):  # рябь расчёта в поправке не хранится: где отклонение от плавного света меньше порога, остаётся плавный свет
         if not hasattr(s, 'fw'): s.fw = np.maximum(blur(s.full.astype(np.float32), 2.5), 1e-3)
@@ -218,7 +227,7 @@ class Atlas:
     def save(s, u):
         q = s.U[u]; t, x, c, w, L = (q[k] for k in ('t', 'x', 'c', 'w', 'L')); x = x.astype(np.float32); a = s.a; nm = u.replace('_', '')
         if a == 1 and len(t) > 300:  # части: крупные вещи по одной, остальное по комнатам
-            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0].lstrip('^!'))] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
+            lab_ = [None if l is None else re.sub(r'\W', '', l[0]) if len(parts(u)) == 1 and u[0] in 'gbv' else RN[room(l[0].lstrip('^!'))] for l in L] + [None]; names = sorted({k for k in lab_ if k}); lut = np.array([names.index(k) if k else -1 for k in lab_]); z = lut[c].reshape(len(t), -1); hi = z.max(1); lo = np.where(z < 0, 99, z).min(1); part = np.where(hi < 0, -1, np.where(lo == hi, hi, 98)); n_ = np.bincount(part[part >= 0], minlength=99); part = np.where((part >= 0) & (n_[np.maximum(part, 0)] < 250), 98, part); P = [(names[k] if k < 98 else 'mix', np.nonzero(part == k)[0]) for k in np.unique(part[part >= 0])]
         else: P = [('', np.arange(len(t)))]
         for name, ix in P:
             if not len(ix): continue
@@ -228,12 +237,12 @@ class Atlas:
             for easy, j, (ix, us) in [(e_, j, z_) for e_, ii in ((0, ix[~soft]), (1, ix[soft])) if len(ii) for j, z_ in enumerate(chunks(ii, c, L))]:
                 key = (f'{nm}-{name}{j or ""}' if name or j else nm) + '-q' * easy; lut = np.full(len(L) + 1, 255, np.uint8); lut[us] = np.arange(len(us)); W = np.concatenate([lut[c[ix]], np.round(np.round(w[ix] * 16) * 255 / 16).astype(np.uint8)[..., None]], -1); n = len(ix); cols = int(np.ceil(np.sqrt(n))); rows = -(-n // cols); H = hashlib.md5(W.tobytes() + t[ix].tobytes())
                 if easy:
-                    d = np.clip(np.round(128 + 2 * np.einsum('ij,njkc,lk->nilc', AR[8], x[ix][..., :CH], AR[8], optimize=True)), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((8, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_8')))
+                    d = np.clip(np.round(128 + 2 * np.einsum('ij,njkc,lk->nilc', AR[8], x[ix][..., :CH], AR[8], optimize=True)), 0, 255).astype(np.uint8); H.update(d.tobytes()); 
                 for z in () if easy else ((16, 12, 8) if a == 1 else (16,)):
                     v = x[ix] if z == 16 else np.einsum('ij,njkc,lk->nilc', AR[z], x[ix], AR[z], optimize=True); d = v[..., :CH]
                     if a == 1: C = s.corr(z); d = d + v[..., CH:] * np.stack([C[y * z:y * z + z, xx * z:xx * z + z] for y, xx in zip(*np.divmod(t[ix], s.G))])
                     d = np.clip(np.floor(128 + d / 2 + BY[None, :z, :z, None]), 0, 255).astype(np.uint8); H.update(d.tobytes()); jobs.append((256 * z if a == 1 else 2048, ex.submit(sheet, d, cols, rows, f'p_{key}_{a}{KEY}_{256 * z if a == 1 else 2048}')))
-                jobs.append((0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W', t[ix]))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], h=H.hexdigest()[:8], **({'q': 1} if easy else {}))
+                jobs.append((8 if easy else 0, ex.submit(sheet, W, cols, rows, f'p_{key}_{a}{KEY}_W', t[ix], d if easy else None))); PT[f'{key}@{a}{KEY}'] = dict(cols=cols, u=[list(L[k]) for k in us], h=H.hexdigest()[:8], **({'q': 1} if easy else {}))
 def chunks(ix, c, L):  # в одном листе не больше 250 сочетаний
     o = [ix]
     while o:
@@ -243,14 +252,17 @@ def chunks(ix, c, L):  # в одном листе не больше 250 соче
 RN = ['bed', 'bath', 'hall', 'liv', 'log']
 def room(k):
     b = I[k]['b']; x, z = (b[0] + b[3]) / 2, (b[2] + b[5]) / 2; return 4 if x < 1.12 and z > 3.1 else 1 if z < 2.15 and x > 4.3 else 0 if x < 4.3 and z < 3.2 else 2 if z < 3.95 and x > 4.3 else 3
-def sheet(x, cols, rows, name, t=None):
-    n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), 255 if t is not None else 128, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); im = Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o); p = f'out/{name}.webp'
+def grid(x, cols, rows, e): n, z = len(x), x.shape[1]; o = np.full((rows * cols, z, z, x.shape[-1]), e, np.uint8); o[:n] = x; o = o.reshape(rows, cols, z, z, -1).transpose(0, 2, 1, 3, 4).reshape(rows * z, cols * z, -1); return Image.fromarray(o[..., 0] if o.shape[-1] == 1 else o)
+def sheet(x, cols, rows, name, t=None, d8=None):
+    im = grid(x, cols, rows, 128 if t is None else 255); p = f'out/{name}.webp'
     if t is None: im.save(p, lossless=True, quality=90, method=5); return os.path.getsize(p)
     b = io.BytesIO(); im.save(b, 'webp', lossless=True, quality=90, method=5); d = np.diff(t, prepend=0); assert (d[1:] > 0).all(); v = bytearray(); p = f'out/{name}.bin'  # номера плиток: разности по 7 бит
     for k in d.tolist():
         while k > 127: v.append(k & 127 | 128); k >>= 7
         v.append(k)
-    open(p, 'wb').write(len(v).to_bytes(4, 'little') + bytes(v) + b.getvalue()); return os.path.getsize(p)
+    w = b.getvalue(); b = io.BytesIO()
+    if d8 is not None: grid(d8, cols, rows, 128).save(b, 'webp', lossless=True, quality=90, method=5)
+    open(p, 'wb').write(len(v).to_bytes(4, 'little') + len(w).to_bytes(4, 'little') + bytes(v) + w + b.getvalue()); return os.path.getsize(p)
 for a in (1, 2): Atlas(a).run()
 for r, j in jobs: tot[r] = tot.get(r, 0) + j.result()
 json.dump(PT, open(f'out/pt_{KEY}.json', 'w'), separators=(',', ':')); log({k: f'{v/1e6:.2f} МБ' for k, v in tot.items()}, 'частей', len(PT))
