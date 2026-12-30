@@ -50,7 +50,7 @@ def work(job):
         for q in p:
             b = np.array(I[q]['b'], np.float32); near[:, j] = np.minimum(near[:, j], np.sqrt((np.maximum(np.maximum(b[:3] - P, P - b[3:]), 0) ** 2).sum(1)))
         prox[:, j] = np.minimum(.3 * AREA[j] / (near[:, j] ** 2 + .02), 1) * (near[:, j] < REACH)
-    dm = near.min(1); O = P + Nn * .0015; up = np.where(np.abs(Nn[:, 1:2]) < .9, np.array([[0, 1, 0]], np.float32), np.array([[1, 0, 0]], np.float32)); X = np.cross(up, Nn); X /= np.linalg.norm(X, axis=1, keepdims=True); Y = np.cross(Nn, X); AO = np.zeros((m, K), np.float32); far = np.full(m, REACH, np.float32); rows = np.arange(m)
+    dm = near.min(1); O = P + Nn * .0015; up = np.where(np.abs(Nn[:, 1:2]) < .9, np.array([[0, 1, 0]], np.float32), np.array([[1, 0, 0]], np.float32)); X = np.cross(up, Nn); X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-6); Y = np.cross(Nn, X); AO = np.zeros((m, K), np.float32); far = np.full(m, REACH, np.float32); rows = np.arange(m)
     for h in HEMI: w, _ = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI)
     DI = {c: np.zeros((m, K), np.float32) for c in 'ABLC'}; TO = {c: np.full(m, 1e-9, np.float32) for c in 'ABLC'}
     for c, p, dr, pw, cone in LT:
