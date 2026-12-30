@@ -117,14 +117,15 @@ class Atlas:
         return s.ref[r]
     # закрытые места: разница продолжается внутрь плавно от краёв (уравнение Лапласа на сетке вчетверо крупнее)
     def fill(s, D, U, K):
+        if not U.any(): return D
         R = s.R; q = R // 4; box = lambda v: cv2.resize(v, (q, q), interpolation=cv2.INTER_AREA); k = box(K.astype(np.float32)); u = box(U.astype(np.float32)); un = (u > 0) & (k < .25); D4 = np.stack([box(np.ascontiguousarray(D[..., c] * K)) for c in range(D.shape[2])], -1) / np.maximum(k, 1e-3)[..., None]; un = un & (s.q4 > 0); L, n = label(un)
-        if not n: return D
-        kn = (k >= .25); big = np.abs(D4).max(-1) * kn; near = cv2.dilate(np.where(big > 1, 1, 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; use = np.unique(L[un & near]); un &= np.isin(L, use[use > 0])
-        if not un.any(): return D
-        ix = np.full((q, q), -1); y, x = np.nonzero(un); m = len(y); ix[y, x] = np.arange(m); dg = np.zeros(m); I_, J_, rhs = [], [], np.zeros((m, D.shape[2])); l0 = s.q4[y, x]
-        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            yy, xx = np.clip(y + dy, 0, q - 1), np.clip(x + dx, 0, q - 1); same = s.q4[yy, xx] == l0; a = same & un[yy, xx] & ((yy != y) | (xx != x)); b = same & kn[yy, xx] & ~un[yy, xx]; I_.append(np.nonzero(a)[0]); J_.append(ix[yy[a], xx[a]]); dg += a + b; np.add.at(rhs, np.nonzero(b)[0], D4[yy[b], xx[b]])
-        I_, J_ = np.concatenate(I_), np.concatenate(J_); A = coo_matrix((np.concatenate([-np.ones(len(I_)), dg + 1e-4]), (np.concatenate([I_, np.arange(m)]), np.concatenate([J_, np.arange(m)]))), (m, m)).tocsc(); lu = splu(A, permc_spec='MMD_AT_PLUS_A'); X = D4 * kn[..., None]; X[y, x] = np.stack([lu.solve(rhs[:, c]) for c in range(D.shape[2])], -1)
+        kn = (k >= .25); big = np.abs(D4).max(-1) * kn; near = cv2.dilate(np.where(big > 1, 1, 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; use = np.unique(L[un & near]); un &= np.isin(L, use[use > 0]); X = D4 * kn[..., None]
+        if un.any():
+            ix = np.full((q, q), -1); y, x = np.nonzero(un); m = len(y); ix[y, x] = np.arange(m); dg = np.zeros(m); I_, J_, rhs = [], [], np.zeros((m, D.shape[2])); l0 = s.q4[y, x]
+            for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                yy, xx = np.clip(y + dy, 0, q - 1), np.clip(x + dx, 0, q - 1); same = s.q4[yy, xx] == l0; a = same & un[yy, xx] & ((yy != y) | (xx != x)); b = same & kn[yy, xx] & ~un[yy, xx]; I_.append(np.nonzero(a)[0]); J_.append(ix[yy[a], xx[a]]); dg += a + b; np.add.at(rhs, np.nonzero(b)[0], D4[yy[b], xx[b]])
+            I_, J_ = np.concatenate(I_), np.concatenate(J_); A = coo_matrix((np.concatenate([-np.ones(len(I_)), dg + 1e-4]), (np.concatenate([I_, np.arange(m)]), np.concatenate([J_, np.arange(m)]))), (m, m)).tocsc(); lu = splu(A, permc_spec='MMD_AT_PLUS_A'); X[y, x] = np.stack([lu.solve(rhs[:, c]) for c in range(D.shape[2])], -1)
+        # узкие закрытые места (крайний тексель стены в углу) берут значение соседей всегда, даже если крупных закрытых мест нет
         w = (kn | un).astype(np.float32); up = lambda v: cv2.resize(v, (R, R), interpolation=cv2.INTER_LINEAR); wn = up(w); z = U & (np.repeat(np.repeat(un, 4, 0), 4, 1) | (wn > .3))
         for c in range(D.shape[2]): f = up(np.ascontiguousarray(X[..., c] * w)) / np.maximum(wn, 1e-3); D[..., c][z] = f[z]
         return D
