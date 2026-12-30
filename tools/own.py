@@ -51,7 +51,7 @@ def work(job):
             b = np.array(I[q]['b'], np.float32); near[:, j] = np.minimum(near[:, j], np.sqrt((np.maximum(np.maximum(b[:3] - P, P - b[3:]), 0) ** 2).sum(1)))
         prox[:, j] = np.minimum(.3 * AREA[j] / (near[:, j] ** 2 + .02), 1) * (near[:, j] < REACH)
     dm = near.min(1); O = P + Nn * .0015; up = np.where(np.abs(Nn[:, 1:2]) < .9, np.array([[0, 1, 0]], np.float32), np.array([[1, 0, 0]], np.float32)); X = np.cross(up, Nn); X /= np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-6); Y = np.cross(Nn, X); AO = np.zeros((m, K), np.float32); far = np.full(m, REACH, np.float32); rows = np.arange(m)
-    for h in HEMI: w, _ = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI)
+    for h in HEMI: w, t = shoot(O, X * h[0] + Y * h[1] + Nn * h[2], far); k = w >= 0; AO[rows[k], w[k]] += 1 / len(HEMI) / (1 + (t[k] / .35) ** 2)
     DI = {c: np.zeros((m, K), np.float32) for c in 'ABLC'}; TO = {c: np.full(m, 1e-9, np.float32) for c in 'ABLC'}
     for c, p, dr, pw, cone in LT:
         v = np.array(p, np.float32) - O; r2 = (v * v).sum(1); r = np.sqrt(r2); v /= r[:, None]; ca = -(v @ np.array(dr, np.float32) / np.linalg.norm(dr)); e = pw * np.maximum((v * Nn).sum(1), 0) * (np.maximum(ca, 0) if not cone else (ca > cone)) / (r2 + .01); k = np.nonzero((e > .004) & (r < 9 + 20 * (c == 'C')))[0]
@@ -65,7 +65,7 @@ def work(job):
         a = np.argsort(-s, 1)[:, :2]; a = np.concatenate([a, a], 1)[:, :2] if a.shape[1] < 2 else a; v = np.take_along_axis(s, a, 1)
         if K < 2: v[:, 1] = 0
         w = v[:, 0] / np.maximum(v.sum(1), 1e-9); w = .5 + .5 * ss((w - .5) / .4); o0 = np.where(v[:, 0] > 0, a[:, 0], 255); o1 = np.where((v[:, 1] > 0) & (w < .998), a[:, 1], 255); return np.stack([o0, o1, np.where(o1 == 255, 255, np.round(w * 255)), np.zeros(m)], 1).astype(np.uint8)
-    base = AO + .04 * prox
+    base = AO + .04 * prox  # луч в дальнюю вещь весит меньше: она сама отдаёт отражённый свет, а стоящая вплотную прячет точку целиком
     for c in 'ABLC': out[c] = two(base + 2.5 * DI[c] / TO[c][:, None] * (TO[c] > .02)[:, None])
     one = np.zeros((m, K), np.float32); both = np.full((m, 2), 255, np.uint8); nb = np.zeros(m); lit = (Nn @ SUN) > .02; a = np.cross(SUN, [0, 1, 0]); a /= np.linalg.norm(a); b2 = np.cross(SUN, a)
     for da, db in ((0, 0), (.007, 0), (-.007, 0), (0, .007), (0, -.007)):
