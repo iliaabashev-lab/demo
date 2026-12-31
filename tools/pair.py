@@ -195,7 +195,7 @@ class Atlas:
     def rooms(s, st):  # крупные вещи и полные наборы: свет, который меняется во всей комнате, включается, когда из неё убрано всё перечисленное
         gs = parts(st)
         if s.a == 2 and any(g[0] == 'v' for g in gs): return s.selves(st)
-        if st == 'n' or not (st in ALIAS or all(g[0] in 'gbdv' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
+        if st == 'n' or not (st in ALIAS or all(g[0] in 'gbdvs' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
         W = sorted(wants(st)); o = []
         for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple(k if '~' in k else '^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else tuple('^' + k for k in W) if st in ALIAS else None)
         return s.own('n')[0][..., 0], o
@@ -250,7 +250,7 @@ class Atlas:
             own_ = {room(k) for k in GI[g]}; RT = s.at2(s.rm); f = f * (~np.isin(RT, [r_ for r_ in range(5) if r_ not in own_]))[..., None] if g[0] in 'gbdv' and KEY != 'S' else f; far = s.fade(D[..., :CH] * (1 - f), m) if KEY != 'S' else 0
             for r_ in range(5):  # далеко от вещи остаётся плавная разница: её лента и отражённый свет по всей комнате
                 c = [k for k in GI[g] if room(k) == r_] or ([{'g0': 'table' if r_ == 4 else 'bed', 'g3': 'stool0', 'g4': 'stool1', 'b1': 'sofa', 'd0': 'sofa', 'b2': 'bar'}.get(g) or max(GI[g], key=S.vol)] if g[0] in 'gbdv' else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
-                if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdv' or TV_ and g == 'b1'): continue
+                if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdvs' or TV_ and g == 'b1'): continue
                 k = lamp[0] if lamp else max(c, key=S.vol); F = far * (RT == r_)[..., None]; s.calm(F, .9); s.unit(f"led-{g}{k.replace('~', 'v')}{RN[r_]}-far", F, (k if '~' in k else '^' + k,))
             D *= f; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.); s.check(g, 'после поправки', s.T_ - s.total(g)[..., :CH], m, g)
         for st in MULTI:
