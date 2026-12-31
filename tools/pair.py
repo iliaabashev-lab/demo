@@ -1,7 +1,7 @@
 # Сведение света после перестановки: из честных карт каждого состояния (exact.py) в поправки, которые складываются в телефоне.
 # Поправка сочетания — то, чего не хватает сумме поправок его частей, поэтому для каждого посчитанного состояния итог совпадает с расчётом.
 # python tools/pair.py <карта A|S|B|L|C> <папка E и O> <карты сайта> → out/p_*.webp, out/pt_<карта>.json, out/rep_<карта>.txt
-import cv2, sys, os, io, json, re, time, hashlib, itertools, numpy as np
+import glob, cv2, sys, os, io, json, re, time, hashlib, itertools, numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw
 from scipy.ndimage import label, distance_transform_edt, find_objects
@@ -12,8 +12,8 @@ KEY, SRC, LM = sys.argv[1:4]; CH = 1 if KEY == 'S' else 3; T = 16; t0 = time.tim
 def log(*a): s = f'{time.time()-t0:.0f} с ' + ' '.join(map(str, a)); print(s, flush=True); REP.write(s + '\n'); REP.flush()
 S = States(); I = S.I; ss = lambda v: (lambda u: u * u * (3 - 2 * u))(np.clip(v, 0, 1)); have = lambda st, a: os.path.exists(f'{SRC}/E_{st}@{a}_{KEY}.npz')
 ALIAS = {'b0': ('g0', 'g3', 'g4'), 'b0_b1': ('g0', 'g3', 'g4', 'b1'), 'b0_b2': ('g0', 'g3', 'g4', 'b2'), 'b0_d0': ('g0', 'g3', 'g4', 'd0'), 'b9': ('g0', 'g3', 'g4', 'b1', 'b2'), 'm9': ('s0', 's1', 's2'), 'i9': ('i0', 'i1', 'i2')}
-ONE = ['g0', 'g3', 'g4', 'd0', 'b1', 'b2', 's0', 's1', 's2', 's3', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
-parts = lambda st: ALIAS.get(st) or tuple(st.split('_')); LIST = [q for q in open('combo/list.txt').read().split()] + ['b0', 'm9', 'i9', 'i0_i1', 'i0_i2', 'i1_i2']; MULTI = sorted({q for q in LIST if len(parts(q)) > 1}, key=lambda q: (len(parts(q)) + (q == 'b0_d0') * .5, 'b1' in parts(q), q))  # d0 — диван без тумбы с лентой: считается раньше b1, где лента уже ушла
+ONE = ['g0', 'g3', 'g4', 'd0', 'b1', 'e0', 'b2', 's0', 's1', 's2', 's3', 'va', 'vb', 'vc', 'i0', 'i1', 'i2', 'xa', 'xb', 'xc']; GI = {g: json.load(open(f'{SRC}/O_{g}.json')) for g in ONE + ['n'] if os.path.exists(f'{SRC}/O_{g}.json')}
+parts = lambda st: ALIAS.get(st) or tuple(st.split('_')); LIST = [q for q in open('combo/list.txt').read().split()] + ['b0', 'm9', 'i9', 'i0_i1', 'i0_i2', 'i1_i2']; MULTI = sorted({q for q in LIST if len(parts(q)) > 1}, key=lambda q: (len(parts(q)) + (q == 'b0_d0') * .5, ('b1' in parts(q)) + ('b2' in parts(q)), q))  # d0 — диван без тумбы с лентой: считается раньше b1, где лента уже ушла
 TV_ = KEY == 'L'
 REF = lambda st: 'open' if st[0] == 'i' else 'v' + st[1] if st[0] == 'x' else 'base'
 def kin(k):  # вещь и всё, на чём она стоит
@@ -26,6 +26,8 @@ hit = lambda k, W: any(q in W for q in kin(k[1:])) if k[0] == '^' else k in W  #
 def wants(st):
     if st == 'n': return {k for k in S.big | S.small if not I[k].get('par')}
     L = set().union(*allowed(st).values()); return {k for k in L if '~' in k or not any(q in L for q in kin(k)[1:])}
+for a_, b_ in (('g3_b2', 'b2_g3'), ('g4_b2', 'b2_g4')):  # одно и то же сочетание, посчитанное под другим именем
+    for f_ in glob.glob(f'{SRC}/E_{a_}@*'): os.replace(f_, f_.replace(a_, b_))
 DEC = lambda p: (lambda a: a[..., 1:2] if CH == 1 else a)(np.asarray(Image.open(p).convert('RGB')))
 def area(n):
     M = np.zeros((n, T), np.float32)
@@ -134,13 +136,15 @@ class Atlas:
         return f(q[..., 0]) if CH == 1 else np.maximum(f(q[..., 1]), .4 * np.maximum(f(q[..., 0]), f(q[..., 2])))
     def hidden(s, cE, cB, m):  # места, закрытые вплотную и до, и после (стена за телевизором, когда убрали тумбу): там почти темно, разница — один шум
         if KEY == 'S': return np.zeros_like(m)
-        b = lambda v, k: blur(v * k, 2.) / np.maximum(blur(k.astype(np.float32), 2.), 1e-3)
+        b = lambda v, k, g=2.: blur(v * k, g) / np.maximum(blur(k.astype(np.float32), g), 1e-3); lim = 30 if TV_ else 45
         if not hasattr(s, 'RF'):  # самый светлый вариант каждой точки: так она выглядит, когда её открыли
             s.RF = np.full((s.R, s.R), -999., np.float32); keep = getattr(s, 'last', None)
             for q in ['base', 'open', *ONE, 'n', 'b9', 'm9', 'b0', 'i9']:
                 if have(q, s.a): v, mq, eq = s.read(q); k = mq & eq; s.RF = np.maximum(s.RF, np.where(k, b(np.nan_to_num(v[..., 1]), k), -999.)); del v
             if keep: s.last = keep
-        vb, bb = b(cE[..., 1], m), b(cB[..., 1], m); return m & (s.RF - np.maximum(vb, bb) > 45) & (vb - bb < .35 * (s.RF - bb))
+        h = np.zeros_like(m)
+        for g in (2., .8): vb, bb = b(cE[..., 1], m, g), b(cB[..., 1], m, g); h |= m & (s.RF - np.maximum(vb, bb) > lim) & (vb - bb < .35 * (s.RF - bb))  # второй проход ловит щели в пару текселей
+        return cv2.morphologyEx(h.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)).astype(bool) & m
     # насколько состояние отличается от готовой карты; последний слой — где итог должен совпасть с расчётом точно
     def diff(s, st, many):
         cE, mE, eE = s.load(st); cB, mB, eB = s.base(st); m = mE & mB; c = np.where(m[..., None], cE - cB - (dm := s.dim(st) if KEY == 'L' and s.a == 1 and not many and s.lost(st) else 0), 0); amp = np.abs(c[..., 0]) if CH == 1 else np.maximum(np.abs(c[..., 1]), .4 * np.maximum(np.abs(c[..., 0]), np.abs(c[..., 2]))); hid = s.hidden(np.nan_to_num(cE), np.nan_to_num(cB), m); s.hd = st, hid; seen = m & eE & ~hid
@@ -195,7 +199,7 @@ class Atlas:
     def rooms(s, st):  # крупные вещи и полные наборы: свет, который меняется во всей комнате, включается, когда из неё убрано всё перечисленное
         gs = parts(st)
         if s.a == 2 and any(g[0] == 'v' for g in gs): return s.selves(st)
-        if st == 'n' or not (st in ALIAS or all(g[0] in 'gbdvs' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
+        if st == 'n' or not (st in ALIAS or all(g[0] in 'gbdevs' for g in gs)) or 'n' not in GI or not os.path.exists(f'{SRC}/O_n@{s.a}.npz'): return None
         W = sorted(wants(st)); o = []
         for ids in GI['n']: r_ = room(ids[0]); L = [k for k in W if room(k) == r_]; o.append(tuple(k if '~' in k else '^' + k for k in L) if L and (len(gs) == 1 or sum(any(k in GI[g] for k in L) for g in gs) > 1) else tuple('^' + k for k in W) if st in ALIAS else None)
         return s.own('n')[0][..., 0], o
@@ -219,6 +223,7 @@ class Atlas:
             for g, c in zip(gs, row): L += [GI[g][c]] if c < 256 and c < len(GI[g]) else [GI[g][x] for x in ((c - 65536) >> 8, (c - 65536) & 255) if x < len(GI[g])] if 65536 <= c < 200000 else list(SP[g][c - 200000]) if c >= 200000 else [None]
             if gs == ('n',) and L[0]: L = L[0]
             if TV_ and 'b1' in gs and None not in L and L and 'tvs' in okk.get('b1', ()) and not {'tvs', '^tvs'} & set(L): L = [*L, '^tvs']
+            if TV_ and 'b2' in gs and None not in L and L and 'bar' in okk.get('b2', ()) and not {'bar', '^bar', 'ward', '^ward'} & set(L): L = [*L, '^bar']  # что меняет пропавшая лента бара, включается только вместе с баром
             good[i] = None not in L and len(L) > 0 and not any(q_ in L for k in L if '~' not in k for q_ in kin(k)[1:]); lists.append(tuple(sorted(set(L))) if good[i] else None)
         P = P * good[inv]; o = np.argsort(-P, 1)[:, :2]; p = np.take_along_axis(P, o, 1); c = np.take_along_axis(inv, o, 1)
         w = p[:, 0] / np.maximum(p.sum(1), 1e-9); dead = p[:, 0] <= 1e-4; c0 = np.where(dead, -1, c[:, 0]); c1 = np.where(dead | (p[:, 1] <= 1e-3), -1, c[:, 1]); w = np.where(c1 < 0, 1., w); f = s.cut(s.edge(gs, okk), t, 8).reshape(-1); rm = s.rooms('_'.join(gs) if st is None else st); lone = np.full(len(f), -1)
@@ -234,7 +239,7 @@ class Atlas:
         if not len(k): log(st, s.a, 'пусто'); return
         s.U[st] = dict(t=t[k], x=x[k], c=c[k], w=w[k], L=L); log(st, s.a, 'плиток', len(k), 'сочетаний', len(L))
     def total(s, st, skip=()):  # что соберётся в телефоне из уже готовых поправок
-        W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) | ({'d0'} if 'b1' in parts(st) else set()) if st != 'n' else None
+        W = wants(st); X = np.zeros((s.R, s.R, CH + 1), np.float32); P = set(parts(st)) | ({'d0'} if 'b1' in parts(st) else set()) | ({'e0'} if 'b2' in parts(st) else set()) if st != 'n' else None
         for u, q in s.U.items():
             if u in skip or (P is not None and u[:3] != 'led' and not set(parts(u)) <= P): continue
             f = np.kron(s.share(u, W), np.ones((1, 2, 2), np.float32))[..., None]
@@ -247,10 +252,10 @@ class Atlas:
             if TV_ and REF(g) == 'base' and g[0] != 'v': D, m = s.diff(g, True); s.T_ = D[..., :CH].copy(); D[m] -= s.total(g)[m]; D *= ss((s.force(D, s.full & s.load(g)[2] & m) - .7) / 1.1)[..., None]
             else: D, m = s.diff(g, False)
             r = S.reach(g); d = s.own(g)[1].astype(np.float32) / 100 / min(r, 2.5); f = 1 - ss((d - (.8 if KEY == 'S' else .5)) / (.2 if KEY == 'S' else .5)); f = s.at2(f.astype(np.float32))[..., None]
-            own_ = {room(k) for k in GI[g]}; RT = s.at2(s.rm); f = f * (~np.isin(RT, [r_ for r_ in range(5) if r_ not in own_]))[..., None] if g[0] in 'gbdv' and KEY != 'S' else f; far = s.fade(D[..., :CH] * (1 - f), m) if KEY != 'S' else 0
+            own_ = {room(k) for k in GI[g]}; RT = s.at2(s.rm); f = f * (~np.isin(RT, [r_ for r_ in range(5) if r_ not in own_]))[..., None] if g[0] in 'gbdev' and KEY != 'S' else f; far = s.fade(D[..., :CH] * (1 - f), m) if KEY != 'S' else 0
             for r_ in range(5):  # далеко от вещи остаётся плавная разница: её лента и отражённый свет по всей комнате
-                c = [k for k in GI[g] if room(k) == r_] or ([{'g0': 'table' if r_ == 4 else 'bed', 'g3': 'stool0', 'g4': 'stool1', 'b1': 'sofa', 'd0': 'sofa', 'b2': 'bar'}.get(g) or max(GI[g], key=S.vol)] if g[0] in 'gbdv' else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
-                if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdvs' or TV_ and g == 'b1'): continue
+                c = [k for k in GI[g] if room(k) == r_] or ([{'g0': 'table' if r_ == 4 else 'bed', 'g3': 'stool0', 'g4': 'stool1', 'b1': 'sofa', 'd0': 'sofa', 'e0': 'spk', 'b2': 'bar'}.get(g) or max(GI[g], key=S.vol)] if g[0] in 'gbdev' else []); lamp = [k for k in c if TV_ and k in s.LAMP and g != 'd0']
+                if KEY == 'S' or not c or not lamp and (g[0] not in 'gbdevs' or TV_ and g in ('b1', 'b2')): continue
                 k = lamp[0] if lamp else max(c, key=S.vol); F = far * (RT == r_)[..., None]; s.calm(F, .9); s.unit(f"led-{g}{k.replace('~', 'v')}{RN[r_]}-far", F, (k if '~' in k else '^' + k,))
             D *= f; s.spotfix(g, D); s.calm(D, .9); s.pads(D); s.add(g, D, m, 1.); s.check(g, 'после поправки', s.T_ - s.total(g)[..., :CH], m, g)
         for st in MULTI:
